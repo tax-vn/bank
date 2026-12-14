@@ -87,6 +87,7 @@ export default function App() {
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [unsavedChanges, setUnsavedChanges] = useState<number>(() => getUnsavedBackupChanges());
   const [creatingSample, setCreatingSample] = useState(false);
+  const [dbError, setDbError] = useState<string | null>(null);
 
   const resetSessionState = useCallback(() => {
     setStage('UPLOAD');
@@ -116,36 +117,47 @@ export default function App() {
 
   const refreshAllFromDb = useCallback(
     async (selectCompanyId?: string, clearSessionIfCompanyChanged = true) => {
-      const list = await companyRepo.list();
-      setCompanies(list);
+      try {
+        setDbError(null);
+        const list = await companyRepo.list();
+        setCompanies(list);
 
-      let nextCompany: Company | null = null;
-      if (selectCompanyId) {
-        nextCompany = list.find((c) => c.id === selectCompanyId) ?? null;
-      } else {
-        const savedId = localStorage.getItem(ACTIVE_COMPANY_KEY);
-        nextCompany =
-          (savedId ? list.find((c) => c.id === savedId) : undefined) ?? list[0] ?? null;
-      }
+        let nextCompany: Company | null = null;
+        if (selectCompanyId) {
+          nextCompany = list.find((c) => c.id === selectCompanyId) ?? null;
+        } else {
+          const savedId = localStorage.getItem(ACTIVE_COMPANY_KEY);
+          nextCompany =
+            (savedId ? list.find((c) => c.id === savedId) : undefined) ?? list[0] ?? null;
+        }
 
-      const companyChanged = nextCompany?.id !== activeCompany?.id;
-      setActiveCompany(nextCompany);
+        const companyChanged = nextCompany?.id !== activeCompany?.id;
+        setActiveCompany(nextCompany);
 
-      if (nextCompany) {
-        localStorage.setItem(ACTIVE_COMPANY_KEY, nextCompany.id);
-        if (companyChanged && clearSessionIfCompanyChanged) {
+        if (nextCompany) {
+          localStorage.setItem(ACTIVE_COMPANY_KEY, nextCompany.id);
+          if (companyChanged && clearSessionIfCompanyChanged) {
+            resetSessionState();
+          }
+          await loadCompanySubData(nextCompany.id);
+        } else {
+          localStorage.removeItem(ACTIVE_COMPANY_KEY);
+          setBankAccounts([]);
+          setSelectedBankAccount(null);
+          setPartners([]);
+          setRules([]);
           resetSessionState();
         }
-        await loadCompanySubData(nextCompany.id);
-      } else {
-        localStorage.removeItem(ACTIVE_COMPANY_KEY);
-        setBankAccounts([]);
-        setSelectedBankAccount(null);
-        setPartners([]);
-        setRules([]);
-        resetSessionState();
+      } catch (err) {
+        console.error('IndexedDB load error:', err);
+        setDbError(
+          err instanceof Error
+            ? err.message
+            : 'Không thể mở cơ sở dữ liệu IndexedDB trên trình duyệt này.'
+        );
+      } finally {
+        setLoading(false);
       }
-      setLoading(false);
     },
     [activeCompany?.id, loadCompanySubData, resetSessionState]
   );
@@ -533,6 +545,18 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex-1 p-4 lg:p-6">
+        {dbError && (
+          <div className="max-w-3xl mx-auto mb-4 p-4 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800 flex flex-wrap items-center justify-between gap-3">
+            <span>Lỗi cơ sở dữ liệu cục bộ (IndexedDB): {dbError}</span>
+            <button
+              type="button"
+              onClick={() => void refreshAllFromDb()}
+              className="h-8 px-3 font-semibold text-white bg-red-600 hover:bg-red-700 rounded-md"
+            >
+              Thử mở lại
+            </button>
+          </div>
+        )}
         {loading ? (
           <div className="max-w-5xl mx-auto py-16 text-center text-sm text-slate-500">
             Đang nạp dữ liệu cục bộ từ IndexedDB...
