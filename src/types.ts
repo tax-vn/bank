@@ -1,0 +1,224 @@
+import type { StandardStatementField } from './utils/bankStatementDetector';
+
+export type AccountingRegime = 'TT200' | 'TT133';
+export type PartnerType = 'KH' | 'NCC' | 'KH_NCC';
+export type RuleMatchType = 'KEYWORD' | 'COUNTERPARTY_STK';
+export type InvoiceDirection = 'BAN_RA' | 'MUA_VAO';
+
+export interface ColumnMappingConfig {
+  headerRowIndex: number;
+  columnMap: Partial<Record<StandardStatementField, number>>;
+  detectedBankCode?: string;
+  detectedBankName?: string;
+}
+
+export interface Company {
+  id: string;
+  mst: string;
+  tenCongTy: string;
+  tenVietTat: string;
+  cheDoKeToan: AccountingRegime;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BankAccount {
+  id: string;
+  companyId: string;
+  soTaiKhoan: string;
+  tenNganHang: string;
+  loaiTien: string;
+  tyGiaMacDinh: number;
+  tienToBaoCo: string;
+  soTiepTheoBaoCo: number;
+  tienToBaoNo: string;
+  soTiepTheoBaoNo: number;
+  phuongThucThanhToanMacDinh: string;
+  columnMappingConfig?: ColumnMappingConfig;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Partner {
+  id: string;
+  companyId: string;
+  maDoiTuong: string;
+  mst: string;
+  tenDoiTuong: string;
+  loai: PartnerType;
+  diaChi: string;
+  dienThoai?: string;
+  nhomKhNcc?: string;
+  updatedAt: string;
+}
+
+export interface MappingRule {
+  id: string;
+  companyId: string;
+  pattern: string;
+  matchType: RuleMatchType;
+  maDoiTuong: string;
+  tkNoGoiY?: string;
+  tkCoGoiY?: string;
+  updatedAt: string;
+}
+
+export interface ReconciliationLog {
+  id: string;
+  companyId: string;
+  bankAccountId: string;
+  kyDoiChieu: string;
+  soDuDauKy: number;
+  soDuCuoiKy: number;
+  tongDong: number;
+  tyLeKhop: number;
+  createdAt: string;
+}
+
+export interface InvoiceRecord {
+  id: string;
+  mst: string;
+  tenDoiTuong: string;
+  soHoaDon: string;
+  ngayHoaDon: string; // dd/mm/yyyy
+  ngayTimestamp: number;
+  tongTien: number;
+  loai: InvoiceDirection;
+}
+
+export interface ParsedStatementRow {
+  rowIndex: number;
+  transactionDate: string; // dd/mm/yyyy
+  dateTimestamp: number;
+  refNo: string;
+  description: string;
+  debit: number;
+  credit: number;
+  balance?: number;
+  counterpartyAccount: string;
+  counterpartyName: string;
+  counterpartyBank: string;
+}
+
+export type NonInvoiceCategory =
+  | 'PHI'
+  | 'LAI'
+  | 'THUE'
+  | 'BHXH'
+  | 'LUONG'
+  | 'NOP_TIEN'
+  | 'CHUYEN_NOI_BO'
+  | 'RUT_TIEN';
+
+export type MatchTier =
+  | 'TIER1_NON_INVOICE'
+  | 'TIER2_EXACT_1_1'
+  | 'TIER3_BATCH_CONFIRMED'
+  | 'TIER3_BATCH_SUGGESTED'
+  | 'UNMATCHED';
+
+export type PartnerMatchSource =
+  | 'MST_INVOICE'     // Priority 1: Green - High
+  | 'RULE_COMPANY'    // Priority 2: Blue - High
+  | 'FUZZY_NAME'      // Priority 3: Amber - Needs review
+  | 'MANUAL'          // User selected or created
+  | 'NONE';
+
+export interface ReconciledRow {
+  id: string;
+  rowIndex: number;
+  transactionDate: string;
+  dateTimestamp: number;
+  refNo: string;
+  description: string;
+  debit: number;
+  credit: number;
+  balance?: number;
+  counterpartyAccount: string;
+  counterpartyName: string;
+  counterpartyBank: string;
+
+  // Tier matching
+  matchTier: MatchTier;
+  nonInvoiceCategory?: NonInvoiceCategory;
+  matchedInvoices: InvoiceRecord[];
+  suggestedBatchInvoices?: InvoiceRecord[];
+  matchNote: string;
+
+  // Partner mapping
+  maDoiTuong: string;
+  tenDoiTuong: string;
+  mstDoiTuong: string;
+  diaChiDoiTuong: string;
+  partnerSource: PartnerMatchSource;
+  partnerConfidence?: number; // 0-100 for fuzzy
+  needsPartnerReview: boolean;
+
+  // Accounting entries
+  tkNo: string;
+  tkCo: string;
+  khoanMucCp: string;
+
+  // Tax deduction risk warning
+  taxRiskWarning?: string;
+}
+
+export interface ValidationIssue {
+  rowId: string;
+  rowIndex: number;
+  type: 'MISSING_PARTNER_CODE' | 'TAX_DEDUCTION_RISK';
+  message: string;
+}
+
+export interface ValidationSummary {
+  openingBalance: number;
+  expectedClosingBalance: number | null;
+  computedClosingBalance: number;
+  totalDebit: number;
+  totalCredit: number;
+  balanceVariance: number;
+  hasBalanceError: boolean;
+  missingPartnerRows: string[];
+  taxRiskRows: string[];
+  totalBlockingErrors: number;
+  issues: ValidationIssue[];
+}
+
+export interface BackupPayload {
+  version: number;
+  exportedAt: string;
+  scope: 'ALL' | 'SINGLE_COMPANY';
+  companies: Company[];
+  bankAccounts: BankAccount[];
+  partners: Partner[];
+  mappingRules: MappingRule[];
+  reconciliationLogs: ReconciliationLog[];
+}
+
+export interface KeywordCategoryConfig {
+  category: NonInvoiceCategory;
+  label: string;
+  keywords: string[];
+}
+
+export interface MisaExportConfig {
+  soTaiKhoan: string;
+  tenNganHang: string;
+  loaiTien: string;
+  tyGia: number;
+  tienToBaoCo: string;
+  soBatDauBaoCo: number;
+  tienToBaoNo: string;
+  soBatDauBaoNo: number;
+  phuongThucThanhToan: string;
+  kyDoiChieu: string;
+  exportMode: 'COMBINED' | 'SEPARATE';
+}
+
+export type FilterTab =
+  | 'ALL'
+  | 'MATCHED'
+  | 'NEEDS_REVIEW'
+  | 'ERRORS'
+  | 'NON_INVOICE'
+  | 'UNMATCHED';

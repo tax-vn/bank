@@ -1,0 +1,499 @@
+Hãy đóng vai một Kỹ sư Full-stack cấp cao kết hợp chuyên gia nghiệp vụ Kế toán Việt Nam. Xây dựng cho tôi một ứng dụng web chạy hoàn toàn cục bộ trên trình duyệt, quản lý **đa công ty**, lưu dữ liệu trực tiếp tại máy truy cập (**IndexedDB**), tích hợp **tự động nhận diện sao kê ngân hàng Việt Nam**, **đối chiếu hóa đơn – sao kê 3 tầng**, **kiểm tra/ánh xạ mã đối tượng (không cần STK trong danh mục)** và **xuất file Excel chuẩn Import vào MISA AMIS Kế toán**.
+
+---
+
+### 1. Công nghệ & Kiến trúc lưu trữ cục bộ (Local-First)
+- **Frontend:** React, TypeScript, Tailwind CSS, thư viện icon `lucide-react`.
+- **Xử lý Excel/CSV:** Sử dụng `xlsx` (SheetJS) đọc và xuất file hoàn toàn phía client để đảm bảo tốc độ nhanh và tuyệt đối bảo mật dữ liệu tài chính (không gửi dữ liệu ra máy chủ ngoài).
+- **Cơ sở dữ liệu tại máy truy cập:** Sử dụng **IndexedDB** thông qua thư viện **`dexie`** để lưu trữ lâu dài, dung lượng lớn, hỗ trợ tìm kiếm theo chỉ mục (index) mượt mà cho nhiều doanh nghiệp với hàng nghìn đối tượng mỗi doanh nghiệp.
+- **Tách lớp lưu trữ (Repository Pattern):** Toàn bộ thao tác đọc/ghi dữ liệu đặt trong `services/storage/` theo interface chuẩn (`companyRepo`, `bankAccountRepo`, `partnerRepo`, `ruleRepo`, `logRepo`) để sau này nếu cần nâng cấp đồng bộ Cloud Firestore chỉ cần thay tầng service mà không phải sửa UI hay thuật toán đối chiếu.
+- **Sao lưu & Khôi phục dữ liệu (Backup & Restore):** Bắt buộc có chức năng **Xuất file sao lưu (`.json`)** (toàn bộ dữ liệu hoặc riêng từng công ty) và **Khôi phục từ file `.json`** (hỗ trợ gộp hoặc ghi đè), kèm cảnh báo nhẹ nhắc sao lưu định kỳ khi có nhiều thay đổi mới.
+- **Dữ liệu dùng thử:** Có nút **"Tạo 1 công ty dữ liệu mẫu"** để kiểm thử ngay toàn bộ luồng đối chiếu và xuất MISA.
+- **Ngôn ngữ giao diện:** 100% tiếng Việt, tối giản, tối ưu thao tác bảng dữ liệu lớn cho kế toán dịch vụ.
+
+---
+
+### 2. Kiến trúc Quản lý Đa Công Ty & Schema IndexedDB
+
+#### A. Luồng chuyển đổi & Quản trị Doanh nghiệp
+- **Thanh điều hướng trên cùng (Top Header):** Bộ chọn **Công ty đang làm việc (Company Switcher)** hiển thị `Tên viết tắt — MST`, có ô tìm nhanh theo MST/tên công ty, kèm nút **"+ Thêm công ty"**, **"Quản trị Công ty"** và **"Sao lưu / Khôi phục"**.
+- **Cô lập dữ liệu tuyệt đối:** Khi chuyển sang công ty khác, lập tức xóa state phiên đối chiếu đang mở và tải đúng Danh mục đối tượng, Danh sách tài khoản ngân hàng và Bảng quy tắc ánh xạ của công ty mới chọn từ IndexedDB.
+- **Hồ sơ mỗi công ty gồm:**
+  - `id` (UUID), `mst` (Mã số thuế — duy nhất), `tenCongTy`, `tenVietTat`, `cheDoKeToan` (`TT200` hoặc `TT133`).
+  - **Quản lý nhiều Tài khoản ngân hàng cho 1 công ty:** Mỗi tài khoản lưu riêng: `soTaiKhoan` (chuỗi ký tự khớp chính xác MISA AMIS), `tenNganHang`, `loaiTien` (mặc định `VND`), `tyGiaMacDinh` (`1`), `tienToBaoCo` (VD: `NTT`), `soTiepTheoBaoCo` (VD: `1`), `tienToBaoNo` (VD: `UNC`), `soTiepTheoBaoNo` (VD: `1`), `phuongThucThanhToanMacDinh` (VD: `Ủy nhiệm chi`), `columnMappingConfig` (lưu cấu hình ghép cột sao kê gần nhất của riêng tài khoản ngân hàng này).
+
+#### B. Cấu trúc bảng trong IndexedDB (`KeToanDoiChieuDB`)
+- `companies`: `id, &mst, tenVietTat, tenCongTy, cheDoKeToan, createdAt, updatedAt`
+- `bankAccounts`: `id, companyId, [companyId+soTaiKhoan], tenNganHang, ...`
+- `partners`: `id, companyId, [companyId+maDoiTuong], [companyId+mst], tenDoiTuong, loai (KH | NCC | KH_NCC), diaChi, updatedAt` *(Lưu ý: Danh mục từ phần mềm kế toán KHÔNG theo dõi số tài khoản ngân hàng của khách hàng/nhà cung cấp).*
+- `mappingRules`: `id, companyId, [companyId+pattern], matchType (KEYWORD | COUNTERPARTY_STK), maDoiTuong, tkNoGoiY, tkCoGoiY, updatedAt`
+- `reconciliationLogs`: `id, companyId, bankAccountId, kyDoiChieu, soDuDauKy, soDuCuoiKy, tongDong, tyLeKhop, createdAt`
+
+#### C. Đồng bộ Danh mục Đối tượng tại máy
+- Khi nạp file Excel `DM_DoiTuong` cho công ty đang chọn, hỗ trợ 2 chế độ: **Cập nhật bổ sung (Upsert theo `maDoiTuong`)** hoặc **Thay thế toàn bộ** sử dụng `bulkPut` trong transaction của IndexedDB.
+- Các kỳ sau, ứng dụng tự động đọc `partners` đã lưu sẵn trên máy của công ty đó; kế toán chỉ cần tải lên `HoaDon` và `SaoKe` của kỳ hiện tại.
+
+---
+
+### 3. Luồng nghiệp vụ Đối chiếu 5 Bước
+
+#### Bước 1: Chọn Tài khoản, Tải dữ liệu & Tự động nhận diện cột (`UploadWizard` & `ColumnMapper`)
+- Chọn **Tài khoản ngân hàng** của công ty hiện tại đang cần đối chiếu (hoặc thêm nhanh ngay tại màn hình).
+- Tải lên 2 file Excel/CSV của kỳ làm việc (kèm nút cập nhật nhanh `DM_DoiTuong` nếu cần):
+  1. **Bảng kê Hóa đơn (`HoaDon`):** MST, Tên đối tượng, Số hóa đơn, Ngày hóa đơn, Tổng tiền thanh toán, Loại (Mua vào/Bán ra).
+  2. **Sao kê Ngân hàng (`SaoKe`):** Ngày giao dịch, Số chứng từ/Mã GD, Diễn giải, Phát sinh Nợ (Chi), Phát sinh Có (Thu), Tên/STK/Ngân hàng đối ứng (tùy chọn nếu sao kê ngân hàng có xuất).
+- **Tích hợp bộ nhận diện sao kê tự động:** Sử dụng nguyên vẹn module `utils/bankStatementDetector.ts` ở **Mục 5** bên dưới:
+  - Đọc file Excel sao kê dạng mảng 2 chiều (`XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' })`).
+  - Gọi `detectBankStatementStructure(rows)` để tự động cắt bỏ các dòng tiêu đề/thông tin thừa phía trên `headerRowIndex`, tự điền sẵn dropdown ánh xạ cột, hiển thị nhãn ngân hàng vừa nhận diện kèm độ tin cậy `%` và cảnh báo (nếu thiếu cột).
+  - Nếu `bankAccount` đã có `columnMappingConfig` lưu từ kỳ trước thì ưu tiên gợi ý so khớp kết hợp, cho phép người dùng chỉnh tay và lưu lại cấu hình mới.
+  - Dùng `isSkippableStatementRow` để loại bỏ dòng Số dư đầu/cuối kỳ, Cộng tổng, Chữ ký cuối bảng và dùng `parseBankAmount` để chuẩn hóa toàn bộ số tiền (kể cả định dạng VN/EN và số âm ngoặc đơn).
+- **Chuẩn hóa dữ liệu chung:** Ép `MST` và `STK` sang kiểu chuỗi (`String`) giữ nguyên số `0` ở đầu; xóa khoảng trắng thừa (`trim`); chuẩn hóa ngày tháng (`dd/mm/yyyy`).
+- Xây dựng hàm `normalizeCompanyName`: chuyển chữ hoa không dấu, xóa ký tự đặc biệt và loại bỏ từ nhiễu (`CONG TY`, `CTY`, `TNHH`, `CO PHAN`, `CP`, `MTV`, `MOT THANH VIEN`, `THUONG MAI`, `TM`, `DICH VU`, `DV`, `SAN XUAT`, `SX`, `XUAT NHAP KHAU`, `XNK`).
+
+#### Bước 2: Động cơ Đối chiếu tự động 3 tầng (`ReconciliationEngine`)
+- **Tầng 1 – Phân loại giao dịch không có hóa đơn:** Tự động gắn nhãn dựa trên bộ từ khóa có thể tùy chỉnh (`PHI`, `LAI`, `THUE`, `BHXH`, `LUONG`, `NOP TIEN`, `CHUYEN NOI BO`, `RUT TIEN`).
+- **Tầng 2 – Khớp 1-1 chính xác:** Khớp giao dịch sao kê với 1 hóa đơn cùng chiều tiền (Thu ↔ Bán ra, Chi ↔ Mua vào) và bằng đúng số tiền. Nếu nhiều hóa đơn trùng tiền, chấm điểm ưu tiên: (a) `Diễn giải` chứa `Số hóa đơn`, (b) `Diễn giải`/`Tên đối ứng` khớp tên lõi với `Tên đối tượng` hóa đơn, (c) ngày hóa đơn gần nhất và trước hoặc bằng ngày sao kê.
+- **Tầng 3 – Gợi ý khớp thanh toán gộp (1-nhiều):** Với các giao dịch chưa khớp 1-1 nhưng đã nhận diện được đối tượng, lọc các hóa đơn chưa thanh toán của `MST` đó (có ngày hóa đơn trước hoặc bằng ngày giao dịch) và chạy thuật toán tìm tổ hợp tổng (Subset Sum có giới hạn an toàn để không treo trình duyệt) để gợi ý tổ hợp hóa đơn cộng lại bằng đúng số tiền trên sao kê. Cho phép kế toán bấm **"Xác nhận khớp"**.
+
+#### Bước 3: Ánh xạ & Kiểm tra Mã đối tượng (3 lớp — Không cần STK đối tác trong Danh mục)
+Tự động gán `Mã đối tượng` từ bảng `partners` (IndexedDB) của công ty đang chọn theo thứ tự độ tin cậy giảm dần:
+1. **Ưu tiên 1 – Khớp qua MST từ Hóa đơn đã đối chiếu** (Độ tin cậy: **Cao – Xanh lá**).
+2. **Ưu tiên 2 – Khớp qua `mappingRules` riêng của công ty đã lưu tại máy:** Dò chuỗi không dấu trong diễn giải hoặc STK đối ứng (nếu sao kê ngân hàng có xuất và đã được hệ thống ghi nhớ từ kỳ trước) (Độ tin cậy: **Cao – Xanh dương**).
+3. **Ưu tiên 3 – Gợi ý khớp tên gần đúng (Fuzzy Name Matching):** So sánh tên lõi bằng `normalizeCompanyName` giữa diễn giải sao kê và `partners`. Nếu tương đồng từ 75% trở lên, điền gợi ý kèm nhãn **Cần duyệt (Vàng)** và `%` tương đồng.
+- **Thao tác nhanh tại dòng:** Với dòng `CHƯA CÓ MÃ` hoặc `Cần duyệt`, cho phép:
+  - Chọn mã từ dropdown tìm kiếm (theo Mã, Tên, MST) kèm tùy chọn **"Lưu làm quy tắc trên máy cho công ty này"**.
+  - **Tạo nhanh đối tượng mới:** Ghi trực tiếp vào danh sách mã mới của phiên và lưu ngay vào bảng `partners` của công ty trong IndexedDB.
+- **Nút "Học quy tắc hàng loạt":** Trích xuất tên viết tắt đặc trưng hoặc STK đối ứng (nếu sao kê có) từ các dòng đã khớp chuẩn ở Ưu tiên 1 để lưu hàng loạt vào `mappingRules` của công ty hiện tại trong IndexedDB.
+
+#### Bước 4: Định khoản tự động theo Chế độ kế toán & 3 Chốt kiểm soát lỗi
+- Tự động đề xuất cặp tài khoản dựa trên `cheDoKeToan` (`TT200` hay `TT133`) của công ty đang chọn:
+  - Thu khách hàng: Nợ `1121` / Có `131`
+  - Trả nhà cung cấp: Nợ `331` / Có `1121`
+  - Phí ngân hàng: Nợ `6427` (nếu `TT200`) hoặc `6422` (nếu `TT133`) / Có `1121`
+  - Lãi tiền gửi: Nợ `1121` / Có `515`
+  - Thuế/BHXH/Lương: Gợi ý tương ứng `333x`, `338x`, `334` / Có `1121`
+- Cho phép sửa trực tiếp (inline edit) `TK Nợ`, `TK Có`, `Mã đối tượng`, `Diễn giải` trên bảng.
+- **Thanh kiểm soát lỗi bắt buộc (`ValidationBar`):**
+  1. **Đối chiếu số dư sao kê:** Ô nhập `Số dư đầu kỳ` và `Số dư cuối kỳ (theo PDF ngân hàng)`. Tự tính `Đầu kỳ + Tổng Có - Tổng Nợ` và báo đỏ nếu chênh lệch khác `0`.
+  2. **Kiểm tra bắt buộc mã công nợ:** Báo lỗi mọi dòng có tài khoản bắt đầu bằng `131`, `331`, `141` nhưng `Mã đối tượng` trống hoặc không tồn tại trong `partners` (gồm cả mã vừa tạo mới).
+  3. **Cảnh báo rủi ro khấu trừ thuế:** Đánh dấu các giao dịch chi tiền khớp số tiền hóa đơn nhưng tên người thụ hưởng trên sao kê hoàn toàn lệch với tên người bán trên hóa đơn mua vào.
+
+#### Bước 5: Giao diện Quản trị & Xuất file Excel chuẩn Import MISA AMIS
+- **Dashboard KPI:** Tổng dòng sao kê, `%` khớp tự động, Số dòng cần duyệt/thiếu mã, Chênh lệch số dư.
+- **Bộ lọc trạng thái:** `Tất cả`, `Đã khớp chuẩn`, `Gợi ý cần duyệt`, `Thiếu mã / Lỗi`, `Phí & Nội bộ`, `Chưa khớp hóa đơn`.
+- **Hộp thoại xác nhận trước khi xuất MISA AMIS (`MisaExportModal`):** Tự động nạp sẵn thông tin `bankAccount` đang chọn (`Số tài khoản ngân hàng công ty`, `Tên ngân hàng`, `Loại tiền`, `Tỷ giá`, `Tiền tố & số chứng từ bắt đầu` cho Thu/Chi, `Phương thức thanh toán mặc định`), cho phép điều chỉnh nhanh và chọn **Xuất 1 file tổng hợp 5 sheet** hoặc **Xuất từng file `.xlsx` riêng lẻ**.
+- **Tự động nối số chứng từ kỳ sau:** Sau khi xuất thành công, hiện tùy chọn **"Cập nhật số chứng từ tiếp theo & Lưu nhật ký kỳ đối chiếu"** vào IndexedDB để kỳ sau tự đánh số nối tiếp.
+- **Cấu trúc 5 sheet chuẩn hóa MISA AMIS (Dòng 1 là tiêu đề cột sạch, không gộp ô):**
+  1. **`MISA_DM_KhachHang`** *(chỉ gồm KH tạo mới trong phiên)*: `Là tổ chức/cá nhân` (`Tổ chức` nếu MST 10 hoặc 13 số, ngược lại `Cá nhân`) | `Mã khách hàng (*)` | `Tên khách hàng (*)` | `Mã số thuế` | `Địa chỉ` | `Điện thoại` | `Nhóm KH, NCC` | `TK công nợ phải thu` (`131`) | `Là nhà cung cấp` (`Có`/`Không`).
+  2. **`MISA_DM_NhaCungCap`** *(chỉ gồm NCC tạo mới, loại trừ mã đã xuất ở sheet KH có `Là nhà cung cấp = Có`)*: `Là tổ chức/cá nhân` | `Mã nhà cung cấp (*)` | `Tên nhà cung cấp (*)` | `Mã số thuế` | `Địa chỉ` | `Điện thoại` | `Nhóm KH, NCC` | `TK công nợ phải trả` (`331`) | `Là khách hàng` (`Không`).
+  3. **`MISA_ThuTienGui_BaoCo`** *(lọc dòng `Phát sinh Có` lớn hơn 0)*: `Ngày hạch toán (*)` | `Ngày chứng từ (*)` | `Số chứng từ (*)` | `Lý do thu` | `Mã đối tượng` | `Tên đối tượng` | `Địa chỉ` | `Nộp vào TK` | `Mở tại ngân hàng` | `Diễn giải` | `Loại tiền` | `Tỷ giá` | `Diễn giải hạch toán` | `TK Nợ (*)` | `TK Có (*)` | `Số tiền` | `Số tiền quy đổi` | `Mã đối tượng hạch toán` | `Khoản mục CP`.
+  4. **`MISA_ChiTienGui_BaoNo`** *(lọc dòng `Phát sinh Nợ` lớn hơn 0)*: `Phương thức thanh toán` | `Ngày hạch toán (*)` | `Ngày chứng từ (*)` | `Số chứng từ (*)` | `Tài khoản chi (*)` | `Tên ngân hàng chi` | `Mã đối tượng` | `Tên đối tượng` | `Địa chỉ` | `Tài khoản nhận` | `Tên ngân hàng nhận` | `Nội dung thanh toán` | `Loại tiền` | `Tỷ giá` | `Diễn giải hạch toán` | `TK Nợ (*)` | `TK Có (*)` | `Số tiền` | `Số tiền quy đổi` | `Mã đối tượng hạch toán` | `Khoản mục CP`.
+  5. **`BaoCao_DoiChieu`**: Toàn bộ dòng sao kê kèm `Số chứng từ MISA`, `Số hóa đơn đối chiếu`, `Nguồn ánh xạ mã`, `Trạng thái kiểm soát`, `Ghi chú chênh lệch`.
+- **Quy chuẩn SheetJS (`xlsx`):** Ngày định dạng `dd/mm/yyyy`; ép kiểu chuỗi (`t: 's'`, format `@`) cho `Mã số thuế`, `Nộp vào TK`, `Tài khoản chi (*)`, `Tài khoản nhận`, `Số chứng từ (*)`, `TK Nợ (*)`, `TK Có (*)`, `Mã đối tượng`; ép kiểu số (`t: 'n'`) cho `Số tiền`, `Số tiền quy đổi`, `Tỷ giá`. Chặn hoặc cảnh báo đỏ bắt buộc xác nhận khi còn lỗi từ Thanh kiểm soát.
+
+---
+
+### 4. Yêu cầu cấu trúc thư mục & bàn giao
+- Chia cấu trúc rõ ràng:
+  - `services/storage/`: `db.ts`, `companyRepo.ts`, `bankAccountRepo.ts`, `partnerRepo.ts`, `ruleRepo.ts`, `logRepo.ts`, `backupService.ts`
+  - `utils/`: `bankStatementDetector.ts` (dùng đúng mã ở Mục 5), `normalizeVN.ts`, `reconciliationEngine.ts`, `misaExportService.ts`
+  - `components/`: `CompanySwitcher`, `CompanyManagerModal`, `BackupRestoreModal`, `UploadWizard`, `ColumnMapper`, `ReconciliationTable`, `MappingRulesModal`, `ValidationBar`, `MisaExportModal`
+- Viết mã nguồn đầy đủ, chạy được ngay, xử lý tốt tiếng Việt có dấu/không dấu và không dùng hàm giả (placeholder).
+
+---
+
+### 5. Mã nguồn đính kèm bắt buộc tích hợp: `utils/bankStatementDetector.ts`
+
+```typescript
+export type StandardStatementField =
+  | 'transactionDate'      // Ngày giao dịch / Ngày hạch toán
+  | 'refNo'                // Số chứng từ / Mã giao dịch / Số tham chiếu
+  | 'description'          // Diễn giải / Nội dung giao dịch
+  | 'debit'                // Phát sinh Nợ (Chi ra / Ghi nợ)
+  | 'credit'               // Phát sinh Có (Thu vào / Ghi có)
+  | 'amount'               // Cột Số tiền gộp (khi sao kê không tách Nợ/Có)
+  | 'dcFlag'               // Cờ Nợ/Có (D/C) đi kèm cột Số tiền gộp
+  | 'balance'              // Số dư sau giao dịch
+  | 'counterpartyAccount'  // STK đối ứng / TK thụ hưởng / TK người chuyển
+  | 'counterpartyName'     // Tên đối ứng / Người thụ hưởng / Đơn vị chuyển
+  | 'counterpartyBank';    // Ngân hàng đối ứng
+
+export interface BankProfile {
+  bankCode: string;
+  bankName: string;
+  fileSignatures: string[];
+  numberLocale: 'EN' | 'VN' | 'AUTO';
+  columnAliases: Record<StandardStatementField, string[]>;
+  skipRowKeywords: string[];
+}
+
+export interface DetectionResult {
+  detectedBankCode: string;
+  detectedBankName: string;
+  headerRowIndex: number;
+  columnMap: Partial<Record<StandardStatementField, number>>;
+  confidence: number;
+  warnings: string[];
+}
+
+export function normalizeHeader(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  return String(raw)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[^a-z0-9\s/().-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const COMMON_SKIP_KEYWORDS = [
+  'so du dau ky', 'so du cuoi ky', 'tong cong', 'tong phat sinh',
+  'cong phat sinh', 'tong so tien', 'opening balance', 'closing balance',
+  'ending balance', 'beginning balance', 'total debit', 'total credit',
+  'subtotal', 'grand total', 'nguoi lap bieu', 'kiem soat', 'giam doc',
+];
+
+export const GENERIC_COLUMN_ALIASES: Record<StandardStatementField, string[]> = {
+  transactionDate: [
+    'ngay giao dich', 'ngay gd', 'ngay hach toan', 'ngay hieu luc',
+    'ngay gia tri', 'ngay chung tu', 'ngay ct', 'thoi gian giao dich',
+    'ngay/thang', 'transaction date', 'trans date', 'posting date',
+    'value date', 'effective date', 'ngay',
+  ],
+  refNo: [
+    'so tham chieu', 'ma giao dich', 'so giao dich', 'so chung tu',
+    'so ct', 'so but toan', 'ma tham chieu', 'so lenh', 'so ft',
+    'so trace', 'doc no', 'ref no', 'reference', 'transaction id',
+    'trans id', 'ft no', 'trace',
+  ],
+  description: [
+    'dien giai', 'noi dung giao dich', 'noi dung thanh toan', 'noi dung chi tiet',
+    'noi dung', 'chi tiet giao dich', 'mo ta giao dich', 'mo ta', 'ly do',
+    'transactions in detail', 'description', 'narrative', 'remarks',
+    'details', 'content',
+  ],
+  debit: [
+    'phat sinh no', 'so tien ghi no', 'ghi no', 'so tien rut',
+    'so tien chi', 'tien chi', 'rut ra', 'chi ra', 'debit amount',
+    'debit', 'withdrawal', 'dr', 'no',
+  ],
+  credit: [
+    'phat sinh co', 'so tien ghi co', 'ghi co', 'so tien gui',
+    'so tien thu', 'tien thu', 'gui vao', 'thu vao', 'credit amount',
+    'credit', 'deposit', 'cr', 'co',
+  ],
+  amount: ['so tien giao dich', 'so tien quy doi', 'so tien', 'amount', 'transaction amount'],
+  dcFlag: ['no/co', 'loai giao dich', 'dr/cr', 'd/c', 'debit/credit', 'cr/dr'],
+  balance: ['so du sau giao dich', 'so du sau gd', 'so du luy ke', 'so du hien tai', 'so du', 'running balance', 'balance'],
+  counterpartyAccount: [
+    'so tai khoan doi ung', 'stk doi ung', 'tai khoan doi ung', 'tk doi ung',
+    'so tk thu huong', 'tk thu huong', 'so tai khoan thu huong', 'tai khoan nhan',
+    'tai khoan chuyen', 'stk nguoi chuyen', 'stk nguoi nhan',
+    'counterparty account', 'beneficiary account', 'offset account',
+  ],
+  counterpartyName: [
+    'ten tai khoan doi ung', 'ten doi ung', 'don vi doi ung', 'ten nguoi thu huong',
+    'nguoi thu huong', 'ten don vi thu huong', 'ten nguoi chuyen', 'ten nguoi gui',
+    'ten don vi chuyen/nhan', 'doi tac', 'counterparty name', 'beneficiary name', 'remitter',
+  ],
+  counterpartyBank: [
+    'ngan hang doi ung', 'ten ngan hang doi ung', 'ngan hang thu huong',
+    'ngan hang chuyen', 'ngan hang nhan', 'counterparty bank', 'beneficiary bank',
+  ],
+};
+
+export const BANK_PROFILES: BankProfile[] = [
+  {
+    bankCode: 'VCB',
+    bankName: 'Vietcombank (VCB DigiBiz / iB@nking)',
+    fileSignatures: ['vietcombank', 'ngoai thuong viet nam', 'vcb digibiz', 'sao ke tai khoan'],
+    numberLocale: 'EN',
+    columnAliases: {
+      ...GENERIC_COLUMN_ALIASES,
+      transactionDate: ['ngay hieu luc', 'ngay gd', 'ngay giao dich', 'effective date', 'date'],
+      refNo: ['so ct', 'so chung tu', 'doc no', 'so tham chieu', 'teller'],
+      debit: ['so tien ghi no', 'ghi no', 'debit', 'phat sinh no'],
+      credit: ['so tien ghi co', 'ghi co', 'credit', 'phat sinh co'],
+      description: ['noi dung chi tiet', 'dien giai', 'transactions in detail', 'noi dung'],
+      balance: ['so du', 'balance'],
+      counterpartyAccount: ['tai khoan doi ung', 'so tai khoan doi ung', 'tk doi ung'],
+      counterpartyName: ['ten tai khoan doi ung', 'ten doi ung', 'don vi doi ung'],
+    },
+    skipRowKeywords: COMMON_SKIP_KEYWORDS,
+  },
+  {
+    bankCode: 'ACB',
+    bankName: 'ACB (ACB ONE BIZ)',
+    fileSignatures: ['ngan hang tmcp a chau', 'asia commercial', 'acb one', 'acb.com.vn'],
+    numberLocale: 'AUTO',
+    columnAliases: {
+      ...GENERIC_COLUMN_ALIASES,
+      transactionDate: ['ngay giao dich', 'ngay hieu luc', 'ngay gia tri', 'transaction date'],
+      refNo: ['ma giao dich', 'so giao dich', 'so chung tu', 'transaction no'],
+      debit: ['rut ra', 'phat sinh no', 'ghi no', 'debit', 'chi'],
+      credit: ['gui vao', 'phat sinh co', 'ghi co', 'credit', 'thu'],
+      description: ['dien giai', 'noi dung giao dich', 'noi dung', 'description'],
+      balance: ['so du', 'so du sau giao dich', 'balance'],
+      counterpartyAccount: ['so tai khoan doi ung', 'tk doi ung', 'tai khoan thu huong'],
+      counterpartyName: ['ten tai khoan doi ung', 'ten don vi doi ung', 'ten doi ung'],
+      counterpartyBank: ['ngan hang doi ung', 'ten ngan hang doi ung'],
+    },
+    skipRowKeywords: COMMON_SKIP_KEYWORDS,
+  },
+  {
+    bankCode: 'BIDV',
+    bankName: 'BIDV (BIDV iBank)',
+    fileSignatures: ['dau tu va phat trien viet nam', 'bidv', 'ibank'],
+    numberLocale: 'EN',
+    columnAliases: {
+      ...GENERIC_COLUMN_ALIASES,
+      transactionDate: ['ngay giao dich', 'ngay hach toan', 'ngay gd', 'trans date'],
+      refNo: ['so tham chieu', 'so chung tu', 'ma giao dich', 'ref no'],
+      debit: ['phat sinh no', 'ghi no', 'debit', 'so tien no'],
+      credit: ['phat sinh co', 'ghi co', 'credit', 'so tien co'],
+      description: ['mo ta', 'noi dung giao dich', 'dien giai', 'description', 'remark'],
+      balance: ['so du', 'so du sau gd', 'balance'],
+      counterpartyAccount: ['tai khoan doi ung', 'so tk doi ung', 'stk doi ung'],
+      counterpartyName: ['ten tai khoan doi ung', 'ten khach hang doi ung', 'ten doi ung'],
+    },
+    skipRowKeywords: COMMON_SKIP_KEYWORDS,
+  },
+  {
+    bankCode: 'SACOMBANK',
+    bankName: 'Sacombank (iBanking Doanh nghiệp)',
+    fileSignatures: ['sai gon thuong tin', 'sacombank', 'stb'],
+    numberLocale: 'AUTO',
+    columnAliases: {
+      ...GENERIC_COLUMN_ALIASES,
+      transactionDate: ['ngay giao dich', 'ngay hieu luc', 'ngay gia tri', 'ngay gd'],
+      refNo: ['so chung tu', 'so tham chieu', 'ma giao dich', 'so but toan'],
+      debit: ['phat sinh no', 'ghi no', 'rut ra', 'debit'],
+      credit: ['phat sinh co', 'ghi co', 'gui vao', 'credit'],
+      description: ['dien giai', 'noi dung giao dich', 'noi dung', 'mo ta'],
+      balance: ['so du', 'so du luy ke', 'balance'],
+      counterpartyAccount: ['tai khoan doi ung', 'so tai khoan doi ung', 'tk thu huong'],
+      counterpartyName: ['ten tai khoan doi ung', 'ten nguoi thu huong', 'doi tac'],
+    },
+    skipRowKeywords: COMMON_SKIP_KEYWORDS,
+  },
+  {
+    bankCode: 'TCB',
+    bankName: 'Techcombank (BusinessOne)',
+    fileSignatures: ['ky thuong viet nam', 'techcombank', 'businessone', 'f@st ebank'],
+    numberLocale: 'EN',
+    columnAliases: {
+      ...GENERIC_COLUMN_ALIASES,
+      transactionDate: ['ngay giao dich', 'ngay gia tri', 'ngay hach toan', 'transaction date', 'value date'],
+      refNo: ['so but toan', 'so tham chieu', 'ma giao dich', 'transaction no', 'ft'],
+      debit: ['no', 'ghi no', 'phat sinh no', 'debit'],
+      credit: ['co', 'ghi co', 'phat sinh co', 'credit'],
+      description: ['chi tiet giao dich', 'dien giai', 'noi dung', 'details', 'description'],
+      balance: ['so du', 'balance'],
+      counterpartyAccount: ['so tai khoan doi tac', 'tai khoan doi ung', 'counterparty account'],
+      counterpartyName: ['ten doi tac', 'doi tac', 'ten tai khoan doi ung', 'counterparty'],
+      counterpartyBank: ['ngan hang doi tac', 'ngan hang doi ung'],
+    },
+    skipRowKeywords: COMMON_SKIP_KEYWORDS,
+  },
+  {
+    bankCode: 'MB',
+    bankName: 'MB Bank (BIZ MBBank)',
+    fileSignatures: ['quan doi', 'mb bank', 'mbbank', 'biz mbbank'],
+    numberLocale: 'EN',
+    columnAliases: {
+      ...GENERIC_COLUMN_ALIASES,
+      transactionDate: ['ngay giao dich', 'ngay hach toan', 'ngay gd', 'posting date'],
+      refNo: ['so but toan', 'ma giao dich', 'so tham chieu', 'so ft', 'reference'],
+      debit: ['phat sinh no', 'ghi no', 'chi', 'debit'],
+      credit: ['phat sinh co', 'ghi co', 'thu', 'credit'],
+      description: ['noi dung', 'noi dung giao dich', 'dien giai', 'description'],
+      balance: ['so du', 'so du sau giao dich', 'balance'],
+      counterpartyAccount: ['tai khoan doi ung', 'so tai khoan doi ung', 'tk doi ung'],
+      counterpartyName: ['ten tai khoan doi ung', 'ten doi ung'],
+      counterpartyBank: ['ngan hang doi ung'],
+    },
+    skipRowKeywords: COMMON_SKIP_KEYWORDS,
+  },
+  {
+    bankCode: 'CTG',
+    bankName: 'VietinBank (eFAST)',
+    fileSignatures: ['cong thuong viet nam', 'vietinbank', 'efast'],
+    numberLocale: 'EN',
+    columnAliases: {
+      ...GENERIC_COLUMN_ALIASES,
+      transactionDate: ['ngay giao dich', 'ngay hach toan', 'ngay gd', 'transaction date'],
+      refNo: ['so giao dich', 'so tham chieu', 'so chung tu', 'transaction id'],
+      debit: ['no', 'phat sinh no', 'ghi no', 'debit'],
+      credit: ['co', 'phat sinh co', 'ghi co', 'credit'],
+      description: ['mo ta giao dich', 'noi dung giao dich', 'dien giai', 'description'],
+      balance: ['so du', 'balance'],
+      counterpartyAccount: ['so tk doi ung', 'tai khoan doi ung', 'tk doi ung'],
+      counterpartyName: ['ten tk doi ung', 'ten doi ung', 'don vi doi ung'],
+      counterpartyBank: ['ngan hang doi ung'],
+    },
+    skipRowKeywords: COMMON_SKIP_KEYWORDS,
+  },
+  {
+    bankCode: 'VPB',
+    bankName: 'VPBank (NEOBiz)',
+    fileSignatures: ['viet nam thinh vuong', 'vpbank', 'neobiz'],
+    numberLocale: 'EN',
+    columnAliases: {
+      ...GENERIC_COLUMN_ALIASES,
+      transactionDate: ['ngay giao dich', 'ngay gia tri', 'transaction date'],
+      refNo: ['ma giao dich', 'so tham chieu', 'reference number'],
+      debit: ['ghi no', 'phat sinh no', 'debit'],
+      credit: ['ghi co', 'phat sinh co', 'credit'],
+      description: ['noi dung giao dich', 'dien giai', 'description'],
+      balance: ['so du', 'balance'],
+      counterpartyAccount: ['tai khoan doi ung', 'so tai khoan doi ung'],
+      counterpartyName: ['ten tai khoan doi ung', 'ten nguoi thu huong'],
+    },
+    skipRowKeywords: COMMON_SKIP_KEYWORDS,
+  },
+];
+
+const GENERIC_PROFILE: BankProfile = {
+  bankCode: 'GENERIC',
+  bankName: 'Ngân hàng Việt Nam (Nhận diện tự động chung)',
+  fileSignatures: [],
+  numberLocale: 'AUTO',
+  columnAliases: GENERIC_COLUMN_ALIASES,
+  skipRowKeywords: COMMON_SKIP_KEYWORDS,
+};
+
+function scoreHeaderMatch(normalizedCell: string, aliases: string[]): number {
+  if (!normalizedCell) return 0;
+  for (const alias of aliases) {
+    if (normalizedCell === alias) return 100;
+    const segments = normalizedCell.split(/[/()|-]/).map((s) => s.trim()).filter(Boolean);
+    if (segments.includes(alias)) return 95;
+    if (alias.length >= 4 && normalizedCell.includes(alias)) return 80;
+  }
+  return 0;
+}
+
+export function detectBankStatementStructure(rows: unknown[][]): DetectionResult {
+  const maxScanRows = Math.min(rows.length, 25);
+  const topText = rows.slice(0, Math.min(rows.length, 15)).flat().map(normalizeHeader).join(' ');
+
+  let selectedProfile = GENERIC_PROFILE;
+  for (const profile of BANK_PROFILES) {
+    if (profile.fileSignatures.some((sig) => topText.includes(sig))) {
+      selectedProfile = profile;
+      break;
+    }
+  }
+
+  let bestRowIndex = 0;
+  let bestMap: Partial<Record<StandardStatementField, number>> = {};
+  let bestScore = -1;
+
+  const fieldsOrder: StandardStatementField[] = [
+    'transactionDate', 'description', 'debit', 'credit', 'amount', 'dcFlag',
+    'refNo', 'balance', 'counterpartyAccount', 'counterpartyName', 'counterpartyBank',
+  ];
+
+  for (let r = 0; r < maxScanRows; r++) {
+    const row = rows[r];
+    if (!Array.isArray(row) || row.filter((c) => normalizeHeader(c)).length < 3) continue;
+
+    const currentMap: Partial<Record<StandardStatementField, number>> = {};
+    const usedColIndices = new Set<number>();
+    let rowTotalScore = 0;
+
+    for (const field of fieldsOrder) {
+      let bestColForField = -1;
+      let bestColScore = 0;
+
+      for (let c = 0; c < row.length; c++) {
+        if (usedColIndices.has(c)) continue;
+        const score = scoreHeaderMatch(normalizeHeader(row[c]), selectedProfile.columnAliases[field]);
+        if (score > bestColScore) {
+          bestColScore = score;
+          bestColForField = c;
+        }
+      }
+
+      if (bestColForField !== -1 && bestColScore >= 80) {
+        currentMap[field] = bestColForField;
+        usedColIndices.add(bestColForField);
+        const weight =
+          field === 'transactionDate' || field === 'description' || field === 'debit' || field === 'credit'
+            ? 2
+            : 1;
+        rowTotalScore += bestColScore * weight;
+      }
+    }
+
+    if (rowTotalScore > bestScore) {
+      bestScore = rowTotalScore;
+      bestRowIndex = r;
+      bestMap = currentMap;
+    }
+  }
+
+  const warnings: string[] = [];
+  if (bestMap.transactionDate === undefined) warnings.push('Chưa nhận diện được cột Ngày giao dịch.');
+  if (bestMap.description === undefined) warnings.push('Chưa nhận diện được cột Diễn giải / Nội dung.');
+  const hasDebitCredit = bestMap.debit !== undefined && bestMap.credit !== undefined;
+  const hasSingleAmount = bestMap.amount !== undefined;
+  if (!hasDebitCredit && !hasSingleAmount) {
+    warnings.push('Chưa nhận diện được cặp cột Phát sinh Nợ/Có hoặc cột Số tiền.');
+  }
+
+  const coreMatched = [
+    bestMap.transactionDate !== undefined,
+    bestMap.description !== undefined,
+    bestMap.debit !== undefined || hasSingleAmount,
+    bestMap.credit !== undefined || hasSingleAmount,
+  ].filter(Boolean).length;
+
+  return {
+    detectedBankCode: selectedProfile.bankCode,
+    detectedBankName: selectedProfile.bankName,
+    headerRowIndex: bestRowIndex,
+    columnMap: bestMap,
+    confidence: Math.round((coreMatched / 4) * 100),
+    warnings,
+  };
+}
+
+export function isSkippableStatementRow(row: unknown[]): boolean {
+  const joined = row.map(normalizeHeader).join(' ').trim();
+  if (!joined) return true;
+  return COMMON_SKIP_KEYWORDS.some((kw) => joined.includes(kw));
+}
+
+export function parseBankAmount(raw: unknown): number {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
+  if (raw === null || raw === undefined) return 0;
+
+  let str = String(raw).trim();
+  if (!str || str === '-') return 0;
+
+  const isNegative = (str.startsWith('(') && str.endsWith(')')) || str.startsWith('-');
+  str = str.replace(/[()VNDvnd\s]/g, '').replace(/^-/, '');
+
+  const lastDot = str.lastIndexOf('.');
+  const lastComma = str.lastIndexOf(',');
+
+  if (lastDot !== -1 && lastComma !== -1) {
+    str = lastComma > lastDot ? str.replace(/\./g, '').replace(',', '.') : str.replace(/,/g, '');
+  } else if (lastComma !== -1) {
+    const decimals = str.length - lastComma - 1;
+    str = decimals === 3 ? str.replace(/,/g, '') : str.replace(',', '.');
+  } else if (lastDot !== -1) {
+    const decimals = str.length - lastDot - 1;
+    if (decimals === 3) str = str.replace(/\./g, '');
+  }
+
+  const parsed = parseFloat(str);
+  if (Number.isNaN(parsed)) return 0;
+  return isNegative ? -Math.abs(parsed) : parsed;
+}
+```

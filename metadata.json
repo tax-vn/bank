@@ -1,0 +1,6 @@
+{
+  "name": "Sổ Ngân Hàng Pro — Đối Chiếu Sao Kê & MISA AMIS",
+  "description": "Ứng dụng kế toán chạy cục bộ trên trình duyệt: quản lý đa công ty (IndexedDB), tự động nhận diện sao kê ngân hàng Việt Nam, đối chiếu hóa đơn 3 tầng và xuất Excel chuẩn Import MISA AMIS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
