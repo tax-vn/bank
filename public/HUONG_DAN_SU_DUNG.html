@@ -182,9 +182,9 @@
 
       <header class="doc-header">
         <div class="kicker">Tài liệu hướng dẫn sử dụng dành cho Kế toán doanh nghiệp &amp; Kế toán dịch vụ</div>
-        <h1>Sổ Ngân Hàng Pro — Đối Chiếu Sao Kê &amp; Xuất Import MISA AMIS</h1>
+        <h1>Sổ Ngân Hàng Pro — Đối Chiếu Sao Kê &amp; Xuất Import MISA / Smart Pro</h1>
         <p class="subtitle">
-          Ứng dụng chạy 100% cục bộ trên trình duyệt (Local-First IndexedDB) · Quản lý đa công ty cô lập · Tự động nhận diện sao kê ngân hàng Việt Nam · Xuất chuẩn 5 sheet MISA AMIS Kế toán.
+          Ứng dụng chạy 100% cục bộ trên trình duyệt (Local-First IndexedDB) · Chế độ kế toán TT99/2025, TT200, TT133 · Hỗ trợ Xuất/Nhập chuẩn MISA AMIS, MISA SME.NET &amp; Smart Pro.
         </p>
       </header>
 
@@ -210,13 +210,13 @@
           <strong>Chạy thử nhanh:</strong> Tại màn hình chào mừng lần đầu, bấm <strong>“Tạo 1 công ty dữ liệu mẫu”</strong> để trải nghiệm ngay toàn bộ luồng đối chiếu 3 tầng, 3 chốt kiểm soát lỗi và xuất file MISA AMIS.
         </li>
         <li>
-          <strong>Thêm hồ sơ công ty thực tế:</strong> Bấm <strong>“+ Thêm công ty”</strong> → nhập <code>MST</code> (duy nhất), <code>Tên viết tắt</code>, <code>Tên đầy đủ</code> và chọn Chế độ kế toán <code>Thông tư 200</code> (TK phí <code>6427</code>) hoặc <code>Thông tư 133</code> (TK phí <code>6422</code>).
+          <strong>Thêm hồ sơ công ty thực tế:</strong> Bấm <strong>“+ Thêm công ty”</strong> → nhập <code>MST</code> (duy nhất), <code>Tên viết tắt</code>, <code>Tên đầy đủ</code> và chọn Chế độ kế toán <code>Thông tư 99/2025 (Mới nhất)</code> (TK 112 tiền gửi KKH, phí <code>6427</code>, lương <code>334</code>, phí/lệ phí <code>3339</code>), <code>Thông tư 200</code> hoặc <code>Thông tư 133</code>.
         </li>
         <li>
-          <strong>Khai báo tài khoản ngân hàng:</strong> Vào <strong>Quản trị Công ty → Tài khoản Ngân hàng</strong>, nhập chính xác <code>Số tài khoản</code> khớp trên MISA AMIS, tiền tố &amp; số chứng từ bắt đầu cho Báo Có (<code>NTT</code>) và Báo Nợ (<code>UNC</code>).
+          <strong>Khai báo tài khoản ngân hàng:</strong> Vào <strong>Quản trị Công ty → Tài khoản Ngân hàng</strong>, nhập chính xác <code>Số tài khoản</code> khớp trên MISA AMIS / MISA SME / Smart Pro, tiền tố &amp; số chứng từ bắt đầu cho Báo Có (<code>NTT</code>) và Báo Nợ (<code>UNC</code>).
         </li>
         <li>
-          <strong>Đồng bộ Danh mục Đối tượng (<code>DM_DoiTuong.xlsx</code>):</strong> Chỉ cần nạp 1 lần cho mỗi công ty theo chế độ <em>Cập nhật bổ sung (Upsert)</em> hoặc <em>Thay thế toàn bộ</em>. Danh mục không yêu cầu lưu STK ngân hàng của khách hàng/nhà cung cấp.
+          <strong>Đồng bộ Danh mục Đối tượng (MISA AMIS / MISA SME / Smart Pro <code>DMDT</code>):</strong> Tự nhận diện cấu trúc cột của cả 3 phần mềm kế toán. Chỉ cần nạp 1 lần cho mỗi công ty theo chế độ <em>Cập nhật bổ sung (Upsert)</em> hoặc <em>Thay thế toàn bộ</em>.
         </li>
       </ol>
       <div class="callout">
@@ -277,54 +277,47 @@
         <strong>Mẹo tăng tốc cho kỳ sau:</strong> Bấm <strong>“Học quy tắc hàng loạt”</strong> để trích xuất tên viết tắt đặc trưng hoặc STK đối ứng từ các dòng đã khớp chuẩn Ưu tiên 1 vào IndexedDB của công ty hiện tại. Với đối tượng mới chưa có trong danh mục, bấm <strong>“Tạo mới”</strong> ngay tại dòng — đối tượng sẽ lưu ngay vào IndexedDB và tự động tách ra sheet tạo mới khi xuất MISA.
       </p>
 
-      <h3>Bước 4: Định khoản tự động &amp; 3 Chốt Kiểm Soát Lỗi Bắt Buộc</h3>
-      <p>Hệ thống tự đề xuất cặp tài khoản theo chế độ kế toán (<code>TT200</code> / <code>TT133</code>) và cho phép sửa trực tiếp trên từng dòng:</p>
+      <h3>Bước 4: Định khoản tự động (TT99 / TT200 / TT133) &amp; 3 Chốt Kiểm Soát Lỗi</h3>
+      <p>Hệ thống tự đề xuất cặp tài khoản theo chế độ kế toán (<code>TT99/2025</code>, <code>TT200/2014</code>, <code>TT133/2016</code>) và cho phép sửa trực tiếp trên từng dòng:</p>
       <ul>
+        <li><strong>Thông tư 99/2025/TT-BTC (Mới nhất):</strong> TK <code>1121</code> (Tiền gửi không kỳ hạn), phí NH <code>6427 / 1121</code>, lương <code>334 / 1121</code>, lệ phí môn bài &amp; phí/lệ phí khác <code>3339 / 1121</code>, BHXH <code>3383 / 1121</code>.</li>
         <li><strong>Chốt 1 — Đối chiếu số dư sao kê:</strong> Nhập <em>Số dư đầu kỳ</em> và <em>Số dư cuối kỳ (theo PDF ngân hàng)</em>. Hệ thống tự tính <code>Đầu kỳ + Tổng Có - Tổng Nợ</code> và báo đỏ nếu lệch khác 0.</li>
         <li><strong>Chốt 2 — Bắt buộc mã công nợ:</strong> Báo lỗi đỏ mọi dòng có tài khoản bắt đầu bằng <code>131</code>, <code>331</code>, <code>141</code> nhưng trống Mã đối tượng hoặc mã chưa tồn tại trong danh mục.</li>
         <li><strong>Chốt 3 — Cảnh báo rủi ro khấu trừ thuế:</strong> Cảnh báo vàng khi khoản chi khớp số tiền hóa đơn mua vào nhưng tên người thụ hưởng trên sao kê lệch hoàn toàn với tên người bán trên hóa đơn.</li>
       </ul>
 
-      <h3>Bước 5: Xuất Excel 5 Sheet chuẩn Import vào MISA AMIS Kế toán</h3>
+      <h3>Bước 5: Xuất Excel chuẩn Import vào MISA AMIS, MISA SME.NET &amp; Smart Pro</h3>
       <table>
         <thead>
           <tr>
-            <th style="width: 28%;">Tên Sheet</th>
-            <th>Nội dung &amp; Thứ tự Import vào MISA AMIS</th>
+            <th style="width: 26%;">Phần mềm đích</th>
+            <th>Cấu trúc 5 Sheet xuất ra &amp; Cách Import</th>
           </tr>
         </thead>
         <tbody>
           <tr>
-            <td><code>MISA_DM_KhachHang</code></td>
-            <td><strong>Import trước (nếu có dòng mới):</strong> Chỉ gồm Khách hàng / KH kiêm NCC mới tạo trong phiên. Tự xác định Tổ chức (MST 10 hoặc 13 số) / Cá nhân.</td>
+            <td><strong>MISA AMIS Kế toán</strong></td>
+            <td>Gồm <code>MISA_DM_KhachHang</code>, <code>MISA_DM_NhaCungCap</code> (import trước nếu có mới), <code>MISA_ThuTienGui_BaoCo</code>, <code>MISA_ChiTienGui_BaoNo</code> và <code>BaoCao_DoiChieu</code>.</td>
           </tr>
           <tr>
-            <td><code>MISA_DM_NhaCungCap</code></td>
-            <td><strong>Import trước (nếu có dòng mới):</strong> Chỉ gồm Nhà cung cấp mới tạo trong phiên (đã tự loại trừ mã đã xuất ở sheet KH có <code>Là nhà cung cấp = Có</code>).</td>
+            <td><strong>MISA SME.NET (Desktop)</strong></td>
+            <td>Gồm <code>SME_DM_KhachHang</code>, <code>SME_DM_NhaCungCap</code>, <code>SME_ThuTienGui</code>, <code>SME_ChiTienGui</code> (hỗ trợ cột <em>Hiển thị trên sổ</em>: <code>Sổ tài chính</code> / <code>Sổ quản trị</code>) và <code>BaoCao_DoiChieu</code>.</td>
           </tr>
           <tr>
-            <td><code>MISA_ThuTienGui_BaoCo</code></td>
-            <td>Toàn bộ dòng Phát sinh Có &gt; 0, tự đánh số chứng từ nối tiếp theo cấu hình tài khoản ngân hàng.</td>
-          </tr>
-          <tr>
-            <td><code>MISA_ChiTienGui_BaoNo</code></td>
-            <td>Toàn bộ dòng Phát sinh Nợ &gt; 0, kèm phương thức thanh toán, tài khoản chi/nhận và định khoản chi tiết.</td>
-          </tr>
-          <tr>
-            <td><code>BaoCao_DoiChieu</code></td>
-            <td>Báo cáo lưu hồ sơ kế toán: toàn bộ dòng sao kê kèm Số chứng từ MISA, Số hóa đơn đối chiếu, Nguồn ánh xạ mã và Ghi chú chênh lệch.</td>
+            <td><strong>Smart Pro (Năng Động)</strong></td>
+            <td>Gồm <code>SMARTPRO_DMDT_MOI</code> (nạp vào danh mục <code>DMDT</code> trước nếu có mới), <code>SMARTPRO_CHUNG_TU_GOC</code> (nhập thẳng bằng phím <strong>F8 → Nhập phát sinh từ Excel</strong>), tách sẵn <code>SMARTPRO_BAO_CO</code> (<code>BC</code>), <code>SMARTPRO_BAO_NO</code> (<code>BN</code>) và <code>BaoCao_DoiChieu</code>.</td>
           </tr>
         </tbody>
       </table>
       <div class="callout callout-warn">
-        <strong>Quan trọng sau khi xuất Excel:</strong> Bấm <strong>“Cập nhật số chứng từ tiếp theo &amp; Lưu nhật ký kỳ đối chiếu”</strong> trong hộp thoại xuất MISA để kỳ sau tự đánh số chứng từ nối tiếp chính xác. Không mở file xuất ra rồi lưu đè thành CSV để tránh Excel làm mất số <code>0</code> ở đầu MST/STK.
+        <strong>Quan trọng sau khi xuất Excel:</strong> Bấm <strong>“Cập nhật số chứng từ tiếp theo &amp; Lưu nhật ký kỳ đối chiếu”</strong> trong hộp thoại xuất Excel để kỳ sau tự đánh số chứng từ nối tiếp chính xác. Không mở file xuất ra rồi lưu đè thành CSV để tránh Excel làm mất số <code>0</code> ở đầu MST/STK.
       </div>
 
       <h2>04. Tùy chỉnh Giao diện &amp; Thương hiệu Riêng</h2>
       <ul>
         <li>Bấm nút <strong>“Giao diện”</strong> trên thanh điều hướng trên cùng để tùy chỉnh:</li>
         <li><strong>Màu nền:</strong> 6 tông nền dịu mắt (Xám sáng, Trắng tinh khiết, Kem dịu mắt, Xanh sương nhẹ, Xanh ngọc dịu, Ghi trung tính) hoặc chọn bất kỳ mã màu tùy ý.</li>
-        <li><strong>Phông chữ &amp; Cỡ chữ:</strong> 5 bộ phông chữ tiếng Việt chuẩn nét cùng 4 mức cỡ chữ (<code>14px</code> – <code>18px</code>).</li>
+        <li><strong>Phông chữ &amp; Cỡ chữ:</strong> 5 bộ phông Web hiện đại + 5 phông hệ thống máy tính (<em>Segoe UI, Arial, Tahoma, Times New Roman, Calibri</em>) cùng 4 mức cỡ chữ (<code>14px</code> – <code>18px</code>).</li>
         <li><strong>Logo &amp; Icon thương hiệu riêng:</strong> Đổi tên thương hiệu / đại lý thuế, tải lên hình ảnh Logo thanh tiêu đề và Icon riêng (tự động cập nhật Favicon trên tab trình duyệt).</li>
       </ul>
 

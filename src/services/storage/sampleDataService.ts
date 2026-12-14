@@ -218,7 +218,7 @@ export async function createSampleCompanyAndData(): Promise<SampleSessionBundle>
       mst: sampleMst,
       tenCongTy: 'Công ty TNHH Thiết Bị & Giải Pháp Việt Hưng',
       tenVietTat: 'VIETHUNG',
-      cheDoKeToan: 'TT200',
+      cheDoKeToan: 'TT99',
     });
   }
 
@@ -334,7 +334,9 @@ export async function createSampleCompanyAndData(): Promise<SampleSessionBundle>
   };
 }
 
-export function downloadSampleExcelTemplate(type: 'SAO_KE' | 'HOA_DON' | 'DM_DOI_TUONG'): void {
+export function downloadSampleExcelTemplate(
+  type: 'SAO_KE' | 'HOA_DON' | 'DM_DOI_TUONG' | 'SMARTPRO_DMDT'
+): void {
   const wb = XLSX.utils.book_new();
   if (type === 'SAO_KE') {
     const ws = XLSX.utils.aoa_to_sheet(buildSampleStatementRawRows());
@@ -344,10 +346,19 @@ export function downloadSampleExcelTemplate(type: 'SAO_KE' | 'HOA_DON' | 'DM_DOI
     const ws = XLSX.utils.aoa_to_sheet(buildSampleInvoiceRawRows());
     XLSX.utils.book_append_sheet(wb, ws, 'BangKe_HoaDon');
     XLSX.writeFile(wb, 'Mau_HoaDon_Thang11.xlsx');
+  } else if (type === 'SMARTPRO_DMDT') {
+    const spRows = [
+      ['MA_DT', 'TEN_DT', 'MA_SO_THUE', 'DIA_CHI', 'DIEN_THOAI', 'LOAI_DT', 'TK_CONG_NO', 'NHOM_DT'],
+      ['KH001', 'Công ty TNHH Thương mại Dịch vụ Minh Anh', '0105678910', 'Số 45 Nguyễn Chí Thanh, Đống Đa, Hà Nội', '02438889900', 'KH', '131', 'KH_DN'],
+      ['NCC001', 'Công ty Cổ phần Thiết bị An Phát', '0107788991', 'Số 18 Thái Hà, Đống Đa, Hà Nội', '02435554433', 'NCC', '331', 'NCC_TB'],
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(spRows);
+    XLSX.utils.book_append_sheet(wb, ws, 'DMDT_SmartPro');
+    XLSX.writeFile(wb, 'Mau_DMDT_SmartPro.xlsx');
   } else {
     const ws = XLSX.utils.aoa_to_sheet(buildSamplePartnerRawRows());
     XLSX.utils.book_append_sheet(wb, ws, 'DM_DoiTuong');
-    XLSX.writeFile(wb, 'Mau_DM_DoiTuong.xlsx');
+    XLSX.writeFile(wb, 'Mau_DM_DoiTuong_MISA.xlsx');
   }
 }
 

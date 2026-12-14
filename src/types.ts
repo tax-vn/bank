@@ -1,6 +1,7 @@
 import type { StandardStatementField } from './utils/bankStatementDetector';
 
-export type AccountingRegime = 'TT200' | 'TT133';
+export type AccountingRegime = 'TT99' | 'TT200' | 'TT133';
+export type AccountingSoftwareTarget = 'MISA_AMIS' | 'MISA_SME' | 'SMART_PRO';
 export type PartnerType = 'KH' | 'NCC' | 'KH_NCC';
 export type RuleMatchType = 'KEYWORD' | 'COUNTERPARTY_STK';
 export type InvoiceDirection = 'BAN_RA' | 'MUA_VAO';
@@ -202,6 +203,7 @@ export interface KeywordCategoryConfig {
 }
 
 export interface MisaExportConfig {
+  softwareTarget: AccountingSoftwareTarget;
   soTaiKhoan: string;
   tenNganHang: string;
   loaiTien: string;
@@ -213,6 +215,9 @@ export interface MisaExportConfig {
   phuongThucThanhToan: string;
   kyDoiChieu: string;
   exportMode: 'COMBINED' | 'SEPARATE';
+  smartProLoaiCtBaoCo?: string;
+  smartProLoaiCtBaoNo?: string;
+  misaSmeSoSach?: 'Sổ tài chính' | 'Sổ quản trị';
 }
 
 export type FilterTab =

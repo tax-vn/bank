@@ -3,7 +3,12 @@ export type FontFamilyId =
   | 'be-vietnam'
   | 'manrope'
   | 'ibm-plex'
-  | 'dm-sans';
+  | 'dm-sans'
+  | 'system-ui'
+  | 'segoe-calibri'
+  | 'arial'
+  | 'tahoma'
+  | 'times-new-roman';
 
 export type FontSizeScale = 'compact' | 'standard' | 'medium' | 'large';
 
@@ -108,6 +113,36 @@ export const FONT_OPTIONS: FontOption[] = [
     label: 'DM Sans',
     cssValue: '"DM Sans", -apple-system, BlinkMacSystemFont, sans-serif',
     sample: 'Tròn nét, thoáng mắt · 125.450.000 đ',
+  },
+  {
+    id: 'system-ui',
+    label: 'Font Hệ thống máy tính (System UI)',
+    cssValue: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+    sample: 'Mặc định Windows / macOS · 125.450.000 đ',
+  },
+  {
+    id: 'segoe-calibri',
+    label: 'Segoe UI / Calibri',
+    cssValue: '"Segoe UI", Calibri, system-ui, sans-serif',
+    sample: 'Quen thuộc như Excel & MISA · 125.450.000 đ',
+  },
+  {
+    id: 'arial',
+    label: 'Arial (Hệ thống)',
+    cssValue: 'Arial, Helvetica, sans-serif',
+    sample: 'Phổ biến văn phòng · 125.450.000 đ',
+  },
+  {
+    id: 'tahoma',
+    label: 'Tahoma (Hệ thống)',
+    cssValue: 'Tahoma, Geneva, Verdana, sans-serif',
+    sample: 'Rõ dấu tiếng Việt cỡ nhỏ · 125.450.000 đ',
+  },
+  {
+    id: 'times-new-roman',
+    label: 'Times New Roman (Hệ thống)',
+    cssValue: '"Times New Roman", Times, Georgia, serif',
+    sample: 'Chuẩn sổ sách & văn bản VN · 125.450.000 đ',
   },
 ];
 

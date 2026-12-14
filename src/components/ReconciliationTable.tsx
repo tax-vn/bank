@@ -333,7 +333,7 @@ export function ReconciliationTable({
             className="flex items-center gap-1.5 h-9 px-4 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             <Download className="w-4 h-4" />
-            Xuất Excel MISA AMIS
+            Xuất MISA / Smart Pro
           </button>
         </div>
       </div>

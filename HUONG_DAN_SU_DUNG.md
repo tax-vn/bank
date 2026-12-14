@@ -1,6 +1,6 @@
 # Hướng Dẫn Sử Dụng — Sổ Ngân Hàng Pro
 
-Ứng dụng web kế toán chạy **100% cục bộ trên trình duyệt**, hỗ trợ quản lý **đa công ty** (cô lập hoàn toàn dữ liệu theo từng Mã số thuế trong IndexedDB), tự động nhận diện sao kê ngân hàng Việt Nam, đối chiếu hóa đơn 3 tầng, ánh xạ mã đối tượng 3 lớp và xuất file Excel **5 sheet chuẩn Import vào MISA AMIS Kế toán**.
+Ứng dụng web kế toán chạy **100% cục bộ trên trình duyệt**, hỗ trợ quản lý **đa công ty** (cô lập hoàn toàn dữ liệu theo từng Mã số thuế trong IndexedDB), áp dụng đầy đủ chế độ kế toán **Thông tư 99/2025/TT-BTC (mới nhất), TT200, TT133**, tự động nhận diện sao kê ngân hàng Việt Nam, đối chiếu hóa đơn 3 tầng, ánh xạ mã đối tượng 3 lớp và xuất/nhập file Excel chuẩn cho **MISA AMIS, MISA SME.NET và Smart Pro**.
 
 ---
 
@@ -15,23 +15,24 @@
 ## 2. Khởi tạo Đa Công Ty & Danh mục ban đầu
 
 ### 2.1. Tạo công ty mới hoặc chạy dữ liệu mẫu
-1. Khi mở ứng dụng lần đầu, bấm **“Tạo 1 công ty dữ liệu mẫu”** để hệ thống khởi tạo sẵn 1 doanh nghiệp mẫu (`VIETHUNG — 0109283746`, chế độ `TT200`), 2 tài khoản ngân hàng, danh mục đối tượng và chạy thử trọn bộ phiên đối chiếu Tháng 11.
+1. Khi mở ứng dụng lần đầu, bấm **“Tạo 1 công ty dữ liệu mẫu”** để hệ thống khởi tạo sẵn 1 doanh nghiệp mẫu (`VIETHUNG — 0109283746`, chế độ `TT99`), 2 tài khoản ngân hàng, danh mục đối tượng và chạy thử trọn bộ phiên đối chiếu Tháng 11.
 2. Để làm việc với doanh nghiệp thực tế, bấm **“+ Thêm công ty”** trên thanh điều hướng:
-   - Nhập **Mã số thuế** (duy nhất), **Tên viết tắt**, **Tên đầy đủ** và chọn chế độ kế toán **Thông tư 200** (`6427`) hoặc **Thông tư 133** (`6422`).
+   - Nhập **Mã số thuế** (duy nhất), **Tên viết tắt**, **Tên đầy đủ** và chọn chế độ kế toán **Thông tư 99/2025/TT-BTC (Mới nhất)** (`1121` tiền gửi KKH, `6427`, `334`, `3339`), **Thông tư 200** (`6427`, `3341`, `3338`) hoặc **Thông tư 133** (`6422`, `334`, `3338`).
 3. Để chuyển đổi công ty khác, bấm vào bộ chọn công ty góc trên trái (`Tên viết tắt — MST`). Khi chuyển công ty, ứng dụng tự động xóa trắng phiên đối chiếu đang mở và tải đúng dữ liệu cô lập của công ty mới.
 
 ### 2.2. Khai báo Tài khoản Ngân hàng & Số chứng từ nối tiếp
 Vào **Quản trị Công ty → Tài khoản Ngân hàng**:
-- Nhập **Số tài khoản** khớp chính xác từng ký tự trên phần mềm MISA AMIS.
+- Nhập **Số tài khoản** khớp chính xác từng ký tự trên phần mềm MISA AMIS / MISA SME / Smart Pro.
 - Cài đặt **Loại tiền**, **Tỷ giá mặc định**, **Tiền tố & Số tiếp theo** cho Báo Có (VD: `NTT` / `1`) và Báo Nợ (VD: `UNC` / `1`), cùng **Phương thức thanh toán mặc định** (VD: `Ủy nhiệm chi`).
 
-### 2.3. Đồng bộ Danh mục Đối tượng (`DM_DoiTuong.xlsx`)
+### 2.3. Đồng bộ Danh mục Đối tượng (MISA AMIS / MISA SME / Smart Pro `DMDT`)
 Vào **Quản trị Công ty → Danh mục Đối tượng** (hoặc cập nhật nhanh ngay tại Bước 1):
+- Tự động nhận diện file danh mục xuất từ **MISA AMIS**, **MISA SME** (`Mã khách hàng`, `Mã nhà cung cấp`, `Là khách hàng`, `Là nhà cung cấp`) và **Smart Pro** (`MA_DT`, `TEN_DT`, `MA_SO_THUE`, `TK_CONG_NO`, `LOAI_DT`).
 - Hỗ trợ 2 chế độ nạp file Excel:
   - **Cập nhật bổ sung (Upsert theo `Mã đối tượng`):** Giữ đối tượng cũ, cập nhật/thêm mới.
   - **Thay thế toàn bộ:** Xóa danh mục cũ của công ty đang chọn và nạp lại hoàn toàn từ file mới.
-- *Lưu ý:* Danh mục từ MISA **không cần có số tài khoản ngân hàng** của khách hàng/nhà cung cấp.
-- Từ các kỳ kế toán sau, bạn không cần tải lại `DM_DoiTuong` nữa — chỉ cần tải lên **Sao kê** và **Bảng kê Hóa đơn** của kỳ hiện tại.
+- *Lưu ý:* Danh mục đối tượng **không cần có số tài khoản ngân hàng** của khách hàng/nhà cung cấp.
+- Từ các kỳ kế toán sau, bạn không cần tải lại danh mục nữa — chỉ cần tải lên **Sao kê** và **Bảng kê Hóa đơn** của kỳ hiện tại.
 
 ---
 
@@ -61,25 +62,23 @@ Vào **Quản trị Công ty → Danh mục Đối tượng** (hoặc cập nh�
   - Bấm **“Học quy tắc hàng loạt”** trên thanh công cụ để trích xuất tên viết tắt lõi hoặc STK đối ứng từ các dòng đã khớp chuẩn Ưu tiên 1 cho các kỳ sau.
 
 ### Bước 4: Định khoản tự động & 3 Chốt Kiểm Soát Lỗi Bắt Buộc
-- Hệ thống tự động gợi ý tài khoản theo chế độ kế toán công ty:
+- Hệ thống tự động gợi ý tài khoản theo chế độ kế toán công ty (`TT99` / `TT200` / `TT133`):
   - Thu khách hàng: `1121 / 131` · Trả nhà cung cấp: `331 / 1121`
-  - Phí ngân hàng: `6427 / 1121` (TT200) hoặc `6422 / 1121` (TT133)
-  - Lãi tiền gửi: `1121 / 515` · Thuế: `333x / 1121` · BHXH: `3383 / 1121` · Lương: `334x / 1121`
+  - Phí ngân hàng: `6427 / 1121` (TT99 & TT200) hoặc `6422 / 1121` (TT133)
+  - Lãi tiền gửi: `1121 / 515` · Thuế: `33311`, `3334`, `3335`, và lệ phí môn bài/phí lệ phí `3339` (TT99) hoặc `3338` (TT200/TT133)
+  - BHXH: `3383 / 1121` · Chi trả lương: `334 / 1121` (TT99 & TT133) hoặc `3341 / 1121` (TT200)
 - Bạn có thể sửa trực tiếp **Diễn giải**, **TK Nợ**, **TK Có** ngay trên từng ô của bảng.
 - Kiểm tra **Thanh kiểm soát lỗi bắt buộc (`ValidationBar`)** phía trên bảng:
   1. **Đối chiếu số dư sao kê:** Nhập `Số dư đầu kỳ` và `Số dư cuối kỳ (theo PDF ngân hàng)`. Chênh lệch phải bằng `0`.
   2. **Bắt buộc mã công nợ:** Mọi dòng có tài khoản bắt đầu bằng `131`, `331`, `141` đều phải có Mã đối tượng hợp lệ tồn tại trong danh mục.
   3. **Cảnh báo rủi ro khấu trừ thuế:** Kiểm tra kỹ các dòng chi tiền khớp số tiền hóa đơn mua vào nhưng tên người thụ hưởng trên sao kê lệch hoàn toàn với tên người bán trên hóa đơn.
 
-### Bước 5: Xuất File Excel & Import vào MISA AMIS Kế toán
-1. Bấm **“Xuất Excel MISA AMIS”**. Kiểm tra lại thông tin tài khoản, tiền tố & số chứng từ bắt đầu, kỳ đối chiếu.
-2. Chọn xuất **1 file tổng hợp 5 sheet** hoặc **từng file `.xlsx` riêng lẻ**:
-   - `MISA_DM_KhachHang`: Chỉ gồm khách hàng mới tạo trong phiên (nhập vào MISA trước).
-   - `MISA_DM_NhaCungCap`: Chỉ gồm nhà cung cấp mới tạo trong phiên (đã tự loại trừ mã `KH_NCC` đã xuất ở sheet Khách hàng).
-   - `MISA_ThuTienGui_BaoCo`: Chứng từ Thu tiền gửi ngân hàng (Phát sinh Có > 0).
-   - `MISA_ChiTienGui_BaoNo`: Chứng từ Chi tiền gửi ngân hàng (Phát sinh Nợ > 0).
-   - `BaoCao_DoiChieu`: Bảng tổng hợp toàn bộ giao dịch, số chứng từ MISA, số hóa đơn khớp, nguồn ánh xạ và trạng thái kiểm soát.
-3. Sau khi xuất file thành công, bấm **“Cập nhật số chứng từ tiếp theo & Lưu nhật ký kỳ đối chiếu”** để kỳ sau tự động đánh số nối tiếp.
+### Bước 5: Xuất File Excel & Import vào MISA AMIS, MISA SME & Smart Pro
+1. Bấm **“Xuất MISA / Smart Pro”**, chọn **Phần mềm kế toán đích** (`MISA AMIS`, `MISA SME.NET`, hoặc `Smart Pro`) và chọn chế độ xuất **1 file tổng hợp 5 sheet** hoặc **từng file `.xlsx` riêng lẻ**:
+   - **MISA AMIS Kế toán:** `MISA_DM_KhachHang`, `MISA_DM_NhaCungCap`, `MISA_ThuTienGui_BaoCo`, `MISA_ChiTienGui_BaoNo`, `BaoCao_DoiChieu`.
+   - **MISA SME.NET:** `SME_DM_KhachHang`, `SME_DM_NhaCungCap`, `SME_ThuTienGui`, `SME_ChiTienGui` (hỗ trợ cột `Hiển thị trên sổ`: `Sổ tài chính` / `Sổ quản trị`), `BaoCao_DoiChieu`.
+   - **Smart Pro (Năng Động):** `SMARTPRO_DMDT_MOI` (nạp vào danh mục `DMDT` trước nếu có đối tượng mới), `SMARTPRO_CHUNG_TU_GOC` (nạp bằng phím **F8** → *Nhập phát sinh từ Excel*), tách sẵn `SMARTPRO_BAO_CO` (`BC`), `SMARTPRO_BAO_NO` (`BN`) và `BaoCao_DoiChieu`.
+2. Sau khi xuất file thành công, bấm **“Cập nhật số chứng từ tiếp theo & Lưu nhật ký kỳ đối chiếu”** để kỳ sau tự động đánh số nối tiếp.
 
 ---
 
@@ -87,7 +86,7 @@ Vào **Quản trị Công ty → Danh mục Đối tượng** (hoặc cập nh�
 
 Bấm nút **“Giao diện”** trên thanh tiêu đề để:
 - Chọn **6 tông màu nền dịu mắt** hoặc chọn mã màu nền tùy ý.
-- Chuyển đổi **5 phông chữ tiếng Việt** (`Plus Jakarta Sans`, `Be Vietnam Pro`, `Manrope`, `IBM Plex Sans`, `DM Sans`) và **4 mức cỡ chữ** (`14px` – `18px`).
+- Chuyển đổi **5 phông Web hiện đại** (`Plus Jakarta Sans`, `Be Vietnam Pro`, `Manrope`, `IBM Plex Sans`, `DM Sans`), **5 phông hệ thống máy tính** (`Segoe UI`, `Arial`, `Tahoma`, `Times New Roman`, `Calibri`) và **4 mức cỡ chữ** (`14px` – `18px`).
 - Tải lên **Logo thương hiệu riêng**, **Icon tab trình duyệt (Favicon)** và đổi **Tên đại lý thuế / công ty dịch vụ kế toán** hiển thị trên thanh điều hướng.
 
 ---

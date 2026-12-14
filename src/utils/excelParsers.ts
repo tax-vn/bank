@@ -63,9 +63,19 @@ export interface InvoiceDetectionResult {
 }
 
 const INVOICE_ALIASES: Record<InvoiceField, string[]> = {
-  mst: ['mst', 'ma so thue', 'mst nguoi ban', 'mst nguoi mua', 'mst doi tac', 'tax code'],
+  mst: [
+    'mst',
+    'ma so thue',
+    'ma_so_thue',
+    'mst_dt',
+    'mst nguoi ban',
+    'mst nguoi mua',
+    'mst doi tac',
+    'tax code',
+  ],
   tenDoiTuong: [
     'ten doi tuong',
+    'ten_dt',
     'ten don vi',
     'ten khach hang',
     'ten nha cung cap',
@@ -75,18 +85,38 @@ const INVOICE_ALIASES: Record<InvoiceField, string[]> = {
     'khach hang',
     'nha cung cap',
   ],
-  soHoaDon: ['so hoa don', 'so hd', 'so chung tu', 'invoice no', 'so hdon'],
-  ngayHoaDon: ['ngay hoa don', 'ngay hd', 'ngay lap', 'ngay chung tu', 'invoice date', 'ngay'],
+  soHoaDon: [
+    'so hoa don',
+    'so_hd',
+    'so hd',
+    'so chung tu',
+    'so_ct',
+    'invoice no',
+    'so hdon',
+  ],
+  ngayHoaDon: [
+    'ngay hoa don',
+    'ngay_hd',
+    'ngay hd',
+    'ngay lap',
+    'ngay chung tu',
+    'ngay_ct',
+    'invoice date',
+    'ngay',
+  ],
   tongTien: [
     'tong tien thanh toan',
     'tong thanh toan',
+    'tong_tien',
+    'tong_tt',
     'tong tien',
+    'so_tien',
     'thanh tien',
     'so tien',
     'cong tien thanh toan',
     'total amount',
   ],
-  loai: ['loai', 'loai hoa don', 'phan loai', 'chieu', 'mua/ban', 'type'],
+  loai: ['loai', 'loai_hd', 'loai_ct', 'loai hoa don', 'phan loai', 'chieu', 'mua/ban', 'type'],
 };
 
 export function detectInvoiceColumns(rows: unknown[][]): InvoiceDetectionResult {
@@ -337,10 +367,15 @@ export function parsePartnerListFromRows(rows: unknown[][]): ParsedPartnerImport
 
     for (let c = 0; c < row.length; c++) {
       const h = normalizeHeader(row[c]);
+      const hCompact = h.replace(/[^a-z0-9]/g, '');
       if (!h) continue;
       if (
         cMa === -1 &&
         (h === 'ma doi tuong' ||
+          h === 'ma dt' ||
+          hCompact === 'madt' ||
+          hCompact === 'madtkh' ||
+          hCompact === 'madtncc' ||
           h === 'ma khach hang' ||
           h === 'ma nha cung cap' ||
           h === 'ma kh' ||
@@ -354,6 +389,8 @@ export function parsePartnerListFromRows(rows: unknown[][]): ParsedPartnerImport
       } else if (
         cTen === -1 &&
         (h === 'ten doi tuong' ||
+          h === 'ten dt' ||
+          hCompact === 'tendt' ||
           h === 'ten khach hang' ||
           h === 'ten nha cung cap' ||
           h.includes('ten khach hang') ||
@@ -363,19 +400,33 @@ export function parsePartnerListFromRows(rows: unknown[][]): ParsedPartnerImport
       ) {
         cTen = c;
         hits += 2;
-      } else if (cMst === -1 && (h === 'mst' || h.includes('ma so thue'))) {
+      } else if (
+        cMst === -1 &&
+        (h === 'mst' || hCompact === 'masothue' || hCompact === 'mstdt' || h.includes('ma so thue'))
+      ) {
         cMst = c;
         hits += 2;
-      } else if (cLoai === -1 && (h === 'loai' || h.includes('loai doi tuong') || h.includes('la nha cung cap'))) {
+      } else if (
+        cLoai === -1 &&
+        (h === 'loai' ||
+          hCompact === 'loaidt' ||
+          hCompact === 'tkcongno' ||
+          h.includes('loai doi tuong') ||
+          h.includes('la nha cung cap') ||
+          h.includes('la khach hang'))
+      ) {
         cLoai = c;
         hits += 1;
-      } else if (cDc === -1 && h.includes('dia chi')) {
+      } else if (cDc === -1 && (h.includes('dia chi') || hCompact === 'diachi')) {
         cDc = c;
         hits += 1;
-      } else if (cDt === -1 && (h.includes('dien thoai') || h.includes('sdt'))) {
+      } else if (
+        cDt === -1 &&
+        (h.includes('dien thoai') || hCompact === 'dienthoai' || h.includes('sdt'))
+      ) {
         cDt = c;
         hits += 1;
-      } else if (cNhom === -1 && h.includes('nhom')) {
+      } else if (cNhom === -1 && (h.includes('nhom') || hCompact === 'nhomdt')) {
         cNhom = c;
         hits += 1;
       }
@@ -413,12 +464,26 @@ export function parsePartnerListFromRows(rows: unknown[][]): ParsedPartnerImport
     const dienThoai = colDt !== -1 ? cleanCodeString(row[colDt]) : '';
     const nhomKhNcc = colNhom !== -1 ? String(row[colNhom] ?? '').trim() : '';
 
+    const codeHeader = normalizeHeader(rows[headerIdx]?.[colMa]);
     let loai: PartnerType = 'KH_NCC';
     if (colLoai !== -1) {
       const rawL = removeDiacritics(row[colLoai]).toUpperCase().trim();
-      if (rawL === 'KH' || rawL === 'KHACH HANG') loai = 'KH';
-      else if (rawL === 'NCC' || rawL === 'NHA CUNG CAP') loai = 'NCC';
-      else if (rawL.includes('KH') && rawL.includes('NCC')) loai = 'KH_NCC';
+      const loaiHeader = normalizeHeader(rows[headerIdx]?.[colLoai]);
+      if (loaiHeader.includes('la nha cung cap')) {
+        loai = rawL === 'CO' || rawL === 'TRUE' || rawL === '1' ? 'KH_NCC' : 'KH';
+      } else if (loaiHeader.includes('la khach hang')) {
+        loai = rawL === 'CO' || rawL === 'TRUE' || rawL === '1' ? 'KH_NCC' : 'NCC';
+      } else if (rawL === 'KH' || rawL === 'KHACH HANG' || rawL.startsWith('131')) {
+        loai = 'KH';
+      } else if (rawL === 'NCC' || rawL === 'NHA CUNG CAP' || rawL.startsWith('331')) {
+        loai = 'NCC';
+      } else if (rawL.includes('KH') && rawL.includes('NCC')) {
+        loai = 'KH_NCC';
+      }
+    } else if (codeHeader.includes('ma khach hang')) {
+      loai = 'KH';
+    } else if (codeHeader.includes('ma nha cung cap')) {
+      loai = 'NCC';
     } else if (maDoiTuong.toUpperCase().startsWith('KH')) {
       loai = 'KH';
     } else if (maDoiTuong.toUpperCase().startsWith('NCC')) {

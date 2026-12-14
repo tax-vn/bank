@@ -31,7 +31,7 @@ const SECTIONS: { id: GuideSectionId; label: string; icon: typeof BookOpen }[] =
   { id: 'COMPANIES', label: '02. Đa công ty & Danh mục', icon: Building2 },
   { id: 'WORKFLOW', label: '03. Quy trình 5 Bước', icon: Layers },
   { id: 'VALIDATION', label: '04. Định khoản & 3 Chốt lỗi', icon: BookOpen },
-  { id: 'MISA_EXPORT', label: '05. Xuất & Import MISA AMIS', icon: FileSpreadsheet },
+  { id: 'MISA_EXPORT', label: '05. Xuất MISA & Smart Pro', icon: FileSpreadsheet },
   { id: 'BRANDING', label: '06. Giao diện & Logo riêng', icon: Palette },
   { id: 'BACKUP_FAQ', label: '07. Sao lưu & Xử lý lỗi', icon: HardDrive },
 ];
@@ -96,7 +96,7 @@ export function UserGuideModal({ isOpen, onClose }: UserGuideModalProps) {
                 Hướng dẫn Sử dụng Ứng dụng
               </h2>
               <p className="text-xs text-slate-500">
-                Quy trình chuẩn dành cho kế toán doanh nghiệp &amp; đại lý thuế sử dụng MISA AMIS.
+                Quy trình chuẩn dành cho kế toán doanh nghiệp &amp; đại lý thuế (TT99 / TT200 / TT133 · MISA AMIS, MISA SME, Smart Pro).
               </p>
             </div>
           </div>
@@ -173,8 +173,8 @@ export function UserGuideModal({ isOpen, onClose }: UserGuideModalProps) {
                     Lưu trữ dài hạn cho nhiều công ty với hàng nghìn đối tượng, nhiều tài khoản ngân hàng và quy tắc ánh xạ riêng từng doanh nghiệp.
                   </div>
                   <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50/50">
-                    <div className="font-semibold text-slate-900 mb-1">Chuẩn Import MISA AMIS</div>
-                    Xuất sẵn 5 sheet sạch tiêu đề dòng 1, ép đúng định dạng chuỗi cho MST/STK/Số chứng từ và định dạng số cho cột tiền.
+                    <div className="font-semibold text-slate-900 mb-1">Chuẩn MISA AMIS, MISA SME &amp; Smart Pro</div>
+                    Xuất sẵn 5 sheet sạch tiêu đề dòng 1 cho cả 3 phần mềm kế toán phổ biến, ép đúng kiểu chuỗi cho MST/STK/Số chứng từ và số cho cột tiền.
                   </div>
                 </div>
                 <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
@@ -190,16 +190,16 @@ export function UserGuideModal({ isOpen, onClose }: UserGuideModalProps) {
                 </h3>
                 <ol className="list-decimal pl-5 space-y-2.5 text-xs">
                   <li>
-                    <strong>Tạo hồ sơ công ty:</strong> Bấm <strong>“+ Thêm công ty”</strong> trên thanh tiêu đề, nhập <code className="font-mono bg-slate-100 px-1 rounded">MST</code> (duy nhất), Tên viết tắt, Tên đầy đủ và chọn Chế độ kế toán <strong>TT200</strong> (phí NH hạch toán <code className="font-mono">6427</code>) hoặc <strong>TT133</strong> (<code className="font-mono">6422</code>).
+                    <strong>Tạo hồ sơ công ty:</strong> Bấm <strong>“+ Thêm công ty”</strong> trên thanh tiêu đề, nhập <code className="font-mono bg-slate-100 px-1 rounded">MST</code> (duy nhất), Tên viết tắt, Tên đầy đủ và chọn Chế độ kế toán <strong>Thông tư 99/2025 (Mới nhất)</strong>, <strong>TT200</strong> hoặc <strong>TT133</strong>.
                   </li>
                   <li>
                     <strong>Cô lập tuyệt đối khi chuyển công ty:</strong> Dùng bộ chọn công ty góc trên trái (<code className="font-mono">Tên viết tắt — MST</code>) có ô tìm nhanh. Mỗi khi đổi công ty, phiên đối chiếu cũ lập tức được làm sạch để tránh nhầm lẫn sổ sách giữa các doanh nghiệp.
                   </li>
                   <li>
-                    <strong>Khai báo nhiều Tài khoản ngân hàng:</strong> Vào <strong>Quản trị Công ty → Tài khoản Ngân hàng</strong>. Nhập chính xác <strong>Số tài khoản</strong> khớp trên MISA AMIS, tiền tố &amp; số chứng từ bắt đầu cho Báo Có (<code className="font-mono">NTT</code>) và Báo Nợ (<code className="font-mono">UNC</code>).
+                    <strong>Khai báo nhiều Tài khoản ngân hàng:</strong> Vào <strong>Quản trị Công ty → Tài khoản Ngân hàng</strong>. Nhập chính xác <strong>Số tài khoản</strong> khớp trên MISA AMIS / MISA SME / Smart Pro, tiền tố &amp; số chứng từ bắt đầu cho Báo Có (<code className="font-mono">NTT</code>) và Báo Nợ (<code className="font-mono">UNC</code>).
                   </li>
                   <li>
-                    <strong>Đồng bộ <code>DM_DoiTuong.xlsx</code> 1 lần dùng cho nhiều kỳ:</strong> Hỗ trợ 2 chế độ <em>Cập nhật bổ sung (Upsert)</em> hoặc <em>Thay thế toàn bộ</em>. Danh mục MISA không cần chứa STK ngân hàng của đối tác. Các kỳ sau ứng dụng tự đọc danh mục đã lưu trên máy.
+                    <strong>Đồng bộ Danh mục Đối tượng 1 lần dùng cho nhiều kỳ:</strong> Tự nhận diện file danh mục xuất từ <strong>MISA AMIS, MISA SME</strong> và <strong>Smart Pro (<code>DMDT</code>)</strong> theo chế độ <em>Cập nhật bổ sung (Upsert)</em> hoặc <em>Thay thế toàn bộ</em>. Không cần cột STK ngân hàng đối tác.
                   </li>
                 </ol>
               </>
@@ -252,39 +252,54 @@ export function UserGuideModal({ isOpen, onClose }: UserGuideModalProps) {
                     <thead className="bg-slate-50 border-b border-slate-200">
                       <tr>
                         <th className="py-2 px-3 font-semibold">Nghiệp vụ</th>
-                        <th className="py-2 px-3 font-semibold">Thông tư 200</th>
-                        <th className="py-2 px-3 font-semibold">Thông tư 133</th>
+                        <th className="py-2 px-3 font-semibold text-blue-800">TT99/2025 (Mới)</th>
+                        <th className="py-2 px-3 font-semibold">TT200/2014</th>
+                        <th className="py-2 px-3 font-semibold">TT133/2016</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 font-mono">
                       <tr>
                         <td className="py-2 px-3 font-sans">Thu tiền khách hàng</td>
-                        <td className="py-2 px-3">Nợ 1121 / Có 131</td>
-                        <td className="py-2 px-3">Nợ 1121 / Có 131</td>
+                        <td className="py-2 px-3">1121 / 131</td>
+                        <td className="py-2 px-3">1121 / 131</td>
+                        <td className="py-2 px-3">1121 / 131</td>
                       </tr>
                       <tr>
                         <td className="py-2 px-3 font-sans">Trả tiền nhà cung cấp</td>
-                        <td className="py-2 px-3">Nợ 331 / Có 1121</td>
-                        <td className="py-2 px-3">Nợ 331 / Có 1121</td>
+                        <td className="py-2 px-3">331 / 1121</td>
+                        <td className="py-2 px-3">331 / 1121</td>
+                        <td className="py-2 px-3">331 / 1121</td>
                       </tr>
                       <tr>
-                        <td className="py-2 px-3 font-sans">Phí chuyển khoản / quản lý TK</td>
-                        <td className="py-2 px-3">Nợ 6427 / Có 1121</td>
-                        <td className="py-2 px-3">Nợ 6422 / Có 1121</td>
+                        <td className="py-2 px-3 font-sans">Phí chuyển khoản / QL TK</td>
+                        <td className="py-2 px-3">6427 / 1121</td>
+                        <td className="py-2 px-3">6427 / 1121</td>
+                        <td className="py-2 px-3">6422 / 1121</td>
                       </tr>
                       <tr>
-                        <td className="py-2 px-3 font-sans">Lãi tiền gửi ngân hàng</td>
-                        <td className="py-2 px-3">Nợ 1121 / Có 515</td>
-                        <td className="py-2 px-3">Nợ 1121 / Có 515</td>
+                        <td className="py-2 px-3 font-sans">Lãi tiền gửi không kỳ hạn</td>
+                        <td className="py-2 px-3">1121 / 515</td>
+                        <td className="py-2 px-3">1121 / 515</td>
+                        <td className="py-2 px-3">1121 / 515</td>
                       </tr>
                       <tr>
-                        <td className="py-2 px-3 font-sans">Thuế / BHXH / Chi lương</td>
-                        <td className="py-2 px-3">333x, 3383, 3341 / 1121</td>
-                        <td className="py-2 px-3">333x, 3383, 334 / 1121</td>
+                        <td className="py-2 px-3 font-sans">Thuế, phí &amp; lệ phí môn bài</td>
+                        <td className="py-2 px-3">33311, 3334, 3339</td>
+                        <td className="py-2 px-3">33311, 3334, 3338</td>
+                        <td className="py-2 px-3">33311, 3334, 3338</td>
+                      </tr>
+                      <tr>
+                        <td className="py-2 px-3 font-sans">BHXH &amp; Chi trả lương</td>
+                        <td className="py-2 px-3">3383, 334 / 1121</td>
+                        <td className="py-2 px-3">3383, 3341 / 1121</td>
+                        <td className="py-2 px-3">3383, 334 / 1121</td>
                       </tr>
                     </tbody>
                   </table>
                 </div>
+                <p className="text-[11px] text-slate-500">
+                  Theo <strong>Thông tư 99/2025/TT-BTC</strong> (áp dụng từ 01/01/2026 thay thế TT200): TK 112 được đổi tên thành <em>Tiền gửi không kỳ hạn</em>, TK 334 hạch toán linh hoạt không ép chi tiết cấp 2, lệ phí môn bài/phí lệ phí khác ghi vào TK 3339.
+                </p>
 
                 <div className="space-y-2 text-xs pt-1">
                   <div className="font-semibold text-slate-900">3 Chốt kiểm soát bắt buộc trên Thanh kiểm soát:</div>
@@ -306,28 +321,31 @@ export function UserGuideModal({ isOpen, onClose }: UserGuideModalProps) {
             {section === 'MISA_EXPORT' && (
               <>
                 <h3 className="text-base font-bold text-slate-900">
-                  05. Xuất Excel &amp; Thứ tự Import vào MISA AMIS Kế toán
+                  05. Xuất Excel &amp; Thứ tự Import vào MISA AMIS, MISA SME &amp; Smart Pro
                 </h3>
                 <p className="text-xs text-slate-600">
-                  Bạn có thể xuất <strong>1 file tổng hợp 5 sheet</strong> hoặc <strong>từng file .xlsx riêng lẻ</strong>. Khi Import vào MISA AMIS, thực hiện theo đúng thứ tự sau để tránh lỗi thiếu mã đối tượng:
+                  Trong hộp thoại Xuất Excel, chọn đúng <strong>Phần mềm kế toán đích</strong> và chọn xuất <strong>1 file tổng hợp 5 sheet</strong> hoặc <strong>từng file .xlsx riêng lẻ</strong>:
                 </p>
-                <ol className="list-decimal pl-5 space-y-2 text-xs text-slate-700">
-                  <li>
-                    <code className="font-mono font-semibold text-slate-900">MISA_DM_KhachHang</code> (nếu có KH tạo mới trong phiên): Vào <em>Danh mục → Khách hàng → Nhập từ Excel</em>.
-                  </li>
-                  <li>
-                    <code className="font-mono font-semibold text-slate-900">MISA_DM_NhaCungCap</code> (nếu có NCC tạo mới): Vào <em>Danh mục → Nhà cung cấp → Nhập từ Excel</em> (đã tự loại trừ mã KH kiêm NCC).
-                  </li>
-                  <li>
-                    <code className="font-mono font-semibold text-slate-900">MISA_ThuTienGui_BaoCo</code>: Vào <em>Tiền gửi → Thu tiền → Nhập từ Excel</em>.
-                  </li>
-                  <li>
-                    <code className="font-mono font-semibold text-slate-900">MISA_ChiTienGui_BaoNo</code>: Vào <em>Tiền gửi → Chi tiền → Nhập từ Excel</em>.
-                  </li>
-                  <li>
-                    <code className="font-mono font-semibold text-slate-900">BaoCao_DoiChieu</code>: Lưu trữ nội bộ làm bằng chứng giải trình đối chiếu công nợ &amp; thuế.
-                  </li>
-                </ol>
+                <div className="space-y-3 text-xs">
+                  <div className="p-3.5 border border-slate-200 rounded-lg space-y-1.5">
+                    <div className="font-semibold text-slate-900">1. MISA AMIS Kế toán (Online)</div>
+                    <p className="text-slate-600">
+                      Import trước <code className="font-mono">MISA_DM_KhachHang</code> &amp; <code className="font-mono">MISA_DM_NhaCungCap</code> (nếu có đối tượng mới) → sau đó vào <em>Tiền gửi → Thu tiền / Chi tiền → Nhập từ Excel</em> để nạp <code className="font-mono">MISA_ThuTienGui_BaoCo</code> và <code className="font-mono">MISA_ChiTienGui_BaoNo</code>.
+                    </p>
+                  </div>
+                  <div className="p-3.5 border border-slate-200 rounded-lg space-y-1.5">
+                    <div className="font-semibold text-slate-900">2. MISA SME.NET (Desktop)</div>
+                    <p className="text-slate-600">
+                      Hỗ trợ chọn cột <em>Hiển thị trên sổ</em> (<strong>Sổ tài chính</strong> hoặc <strong>Sổ quản trị</strong>). Import <code className="font-mono">SME_DM_KhachHang</code>, <code className="font-mono">SME_DM_NhaCungCap</code> trước, sau đó vào <em>Tệp → Nhập khẩu từ Excel</em> để nạp <code className="font-mono">SME_ThuTienGui</code> và <code className="font-mono">SME_ChiTienGui</code>.
+                    </p>
+                  </div>
+                  <div className="p-3.5 border border-slate-200 rounded-lg space-y-1.5">
+                    <div className="font-semibold text-slate-900">3. Smart Pro (Phần mềm Năng Động)</div>
+                    <p className="text-slate-600">
+                      Import trước <code className="font-mono">SMARTPRO_DMDT_MOI</code> vào <em>Danh mục đối tượng (DMDT)</em> nếu có đối tượng mới. Sau đó bấm phím <strong>F8</strong> (hoặc <em>Công cụ tiện ích → Nhập phát sinh từ Excel</em>) để nạp trực tiếp sheet gộp <code className="font-mono">SMARTPRO_CHUNG_TU_GOC</code> (hoặc tách riêng <code className="font-mono">SMARTPRO_BAO_CO</code> / <code className="font-mono">SMARTPRO_BAO_NO</code> với mã <code className="font-mono">LOAI_CT</code> tùy chỉnh).
+                    </p>
+                  </div>
+                </div>
                 <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
                   Sau khi tải file thành công, nhớ bấm <strong>“Cập nhật số chứng từ tiếp theo &amp; Lưu nhật ký kỳ đối chiếu”</strong> để tự động nối số chứng từ <code className="font-mono">NTT/UNC</code> sang kỳ kế toán tiếp theo.
                 </div>
@@ -347,7 +365,7 @@ export function UserGuideModal({ isOpen, onClose }: UserGuideModalProps) {
                     <strong>Màu nền &amp; Đỡ mỏi mắt:</strong> Chọn nhanh 6 tông nền thiết kế riêng cho bảng số liệu kế toán (Xám sáng, Trắng tinh khiết, Kem dịu mắt, Xanh sương nhẹ, Xanh ngọc dịu...) hoặc chọn mã màu bất kỳ.
                   </li>
                   <li>
-                    <strong>Phông chữ &amp; Cỡ chữ:</strong> Chọn 1 trong 5 bộ phông hỗ trợ tiếng Việt mượt mà và 4 cỡ chữ từ <em>Nhỏ gọn (14px)</em> đến <em>Cỡ lớn (18px)</em>.
+                    <strong>Phông chữ &amp; Cỡ chữ:</strong> Chọn giữa <strong>5 phông Web hiện đại</strong> và <strong>5 phông hệ thống máy tính</strong> (<em>Segoe UI, Arial, Tahoma, Times New Roman, Calibri</em>) cùng 4 cỡ chữ từ <em>Nhỏ gọn (14px)</em> đến <em>Cỡ lớn (18px)</em>.
                   </li>
                   <li>
                     <strong>Thương hiệu riêng cho Đại lý thuế / Công ty dịch vụ kế toán:</strong> Chuyển sang tab <em>Logo &amp; Icon thương hiệu riêng</em> để đổi Tên thương hiệu, tải lên Logo ngang/vuông hiển thị trên thanh tiêu đề và tải lên Icon thương hiệu (tự cập nhật biểu tượng Favicon trên tab trình duyệt).

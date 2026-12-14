@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AlertOctagon, CheckCircle2, Download, FileSpreadsheet, Save, X } from 'lucide-react';
 import type {
+  AccountingSoftwareTarget,
   BankAccount,
   Company,
   MisaExportConfig,
@@ -8,7 +9,7 @@ import type {
   ReconciledRow,
   ValidationSummary,
 } from '../types';
-import { exportMisaAmisWorkbooks, type MisaExportResult } from '../utils/misaExportService';
+import { exportAccountingWorkbooks, type MisaExportResult } from '../utils/misaExportService';
 import { bankAccountRepo } from '../services/storage/bankAccountRepo';
 import { logRepo } from '../services/storage/logRepo';
 
@@ -23,6 +24,32 @@ interface MisaExportModalProps {
   onClose: () => void;
   onAfterCounterUpdated: () => Promise<void>;
 }
+
+const SOFTWARE_OPTIONS: {
+  id: AccountingSoftwareTarget;
+  name: string;
+  shortName: string;
+  desc: string;
+}[] = [
+  {
+    id: 'MISA_AMIS',
+    name: 'MISA AMIS Kế toán',
+    shortName: 'MISA AMIS',
+    desc: '5 sheet chuẩn MISA AMIS Online (KH, NCC, Thu/Chi tiền gửi)',
+  },
+  {
+    id: 'MISA_SME',
+    name: 'MISA SME.NET',
+    shortName: 'MISA SME',
+    desc: '5 sheet chuẩn MISA SME Desktop (kèm cột Hiển thị trên sổ)',
+  },
+  {
+    id: 'SMART_PRO',
+    name: 'Smart Pro (Năng Động)',
+    shortName: 'Smart Pro',
+    desc: 'Chuẩn CHUNG_TU_GOC + DMDT nhập Excel bằng phím F8',
+  },
+];
 
 export function MisaExportModal({
   isOpen,
@@ -46,6 +73,7 @@ export function MisaExportModal({
   };
 
   const [config, setConfig] = useState<MisaExportConfig>({
+    softwareTarget: 'MISA_AMIS',
     soTaiKhoan: bankAccount.soTaiKhoan,
     tenNganHang: bankAccount.tenNganHang,
     loaiTien: bankAccount.loaiTien,
@@ -57,6 +85,9 @@ export function MisaExportModal({
     phuongThucThanhToan: bankAccount.phuongThucThanhToanMacDinh,
     kyDoiChieu: defaultPeriod(),
     exportMode: 'COMBINED',
+    misaSmeSoSach: 'Sổ tài chính',
+    smartProLoaiCtBaoCo: 'BC',
+    smartProLoaiCtBaoNo: 'BN',
   });
 
   const [overrideErrors, setOverrideErrors] = useState(false);
@@ -65,7 +96,8 @@ export function MisaExportModal({
 
   useEffect(() => {
     if (!isOpen) return;
-    setConfig({
+    setConfig((prev) => ({
+      softwareTarget: prev.softwareTarget || 'MISA_AMIS',
       soTaiKhoan: bankAccount.soTaiKhoan,
       tenNganHang: bankAccount.tenNganHang,
       loaiTien: bankAccount.loaiTien,
@@ -76,8 +108,11 @@ export function MisaExportModal({
       soBatDauBaoNo: bankAccount.soTiepTheoBaoNo,
       phuongThucThanhToan: bankAccount.phuongThucThanhToanMacDinh,
       kyDoiChieu: defaultPeriod(),
-      exportMode: 'COMBINED',
-    });
+      exportMode: prev.exportMode || 'COMBINED',
+      misaSmeSoSach: prev.misaSmeSoSach || 'Sổ tài chính',
+      smartProLoaiCtBaoCo: prev.smartProLoaiCtBaoCo || 'BC',
+      smartProLoaiCtBaoNo: prev.smartProLoaiCtBaoNo || 'BN',
+    }));
     setOverrideErrors(false);
     setExportResult(null);
     setSavedLog(false);
@@ -85,6 +120,9 @@ export function MisaExportModal({
   }, [isOpen, bankAccount]);
 
   if (!isOpen) return null;
+
+  const activeSoftware =
+    SOFTWARE_OPTIONS.find((s) => s.id === config.softwareTarget) || SOFTWARE_OPTIONS[0];
 
   const hasErrors =
     validation.totalBlockingErrors > 0 || validation.taxRiskRows.length > 0;
@@ -99,7 +137,7 @@ export function MisaExportModal({
 
   const handleExport = () => {
     if (!canExport) return;
-    const res = exportMisaAmisWorkbooks({
+    const res = exportAccountingWorkbooks({
       company,
       rows,
       newSessionPartners,
@@ -137,7 +175,7 @@ export function MisaExportModal({
             <FileSpreadsheet className="w-5 h-5 text-emerald-700" />
             <div>
               <h2 className="text-base font-semibold text-slate-900">
-                Xuất File Excel Chuẩn Import MISA AMIS Kế toán
+                Xuất File Excel Chuẩn Import — {activeSoftware.name}
               </h2>
               <p className="text-xs text-slate-500">
                 {company.tenVietTat} ({company.mst}) · {company.cheDoKeToan} · 5 sheet sạch tiêu đề dòng 1
@@ -154,29 +192,88 @@ export function MisaExportModal({
         </div>
 
         <div className="p-6 space-y-5 overflow-y-auto flex-1">
-          {/* Summary counts of 5 sheets */}
-          <div className="grid grid-cols-5 gap-2 text-center border border-slate-200 rounded-lg p-3 bg-slate-50 text-xs">
-            <div>
-              <div className="font-mono font-semibold text-slate-900 tabular-nums">{newKhCount}</div>
-              <div className="text-[11px] text-slate-500">KH mới</div>
-            </div>
-            <div>
-              <div className="font-mono font-semibold text-slate-900 tabular-nums">{newNccCount}</div>
-              <div className="text-[11px] text-slate-500">NCC mới</div>
-            </div>
-            <div>
-              <div className="font-mono font-semibold text-emerald-700 tabular-nums">{baoCoCount}</div>
-              <div className="text-[11px] text-slate-500">Báo Có (Thu)</div>
-            </div>
-            <div>
-              <div className="font-mono font-semibold text-red-700 tabular-nums">{baoNoCount}</div>
-              <div className="text-[11px] text-slate-500">Báo Nợ (Chi)</div>
-            </div>
-            <div>
-              <div className="font-mono font-semibold text-slate-900 tabular-nums">{rows.length}</div>
-              <div className="text-[11px] text-slate-500">Báo cáo ĐC</div>
+          {/* Accounting Software Target Selector */}
+          <div className="space-y-1.5 text-xs">
+            <div className="font-medium text-slate-700">Phần mềm kế toán đích</div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {SOFTWARE_OPTIONS.map((sw) => {
+                const selected = config.softwareTarget === sw.id;
+                return (
+                  <button
+                    key={sw.id}
+                    type="button"
+                    onClick={() => {
+                      setConfig({ ...config, softwareTarget: sw.id });
+                      setExportResult(null);
+                    }}
+                    className={`p-3 text-left rounded-lg border transition-colors ${
+                      selected
+                        ? 'border-blue-700 bg-blue-50/70 text-blue-950 ring-1 ring-blue-700'
+                        : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <div className="font-semibold text-xs">{sw.name}</div>
+                    <div className="text-[11px] text-slate-500 mt-1 leading-snug">{sw.desc}</div>
+                  </button>
+                );
+              })}
             </div>
           </div>
+
+          {/* Summary counts of 5 sheets */}
+          {config.softwareTarget === 'SMART_PRO' ? (
+            <div className="grid grid-cols-5 gap-2 text-center border border-slate-200 rounded-lg p-3 bg-slate-50 text-xs">
+              <div>
+                <div className="font-mono font-semibold text-slate-900 tabular-nums">
+                  {newSessionPartners.length}
+                </div>
+                <div className="text-[11px] text-slate-500">DMDT mới</div>
+              </div>
+              <div>
+                <div className="font-mono font-semibold text-blue-700 tabular-nums">{rows.length}</div>
+                <div className="text-[11px] text-slate-500">Chứng từ gốc</div>
+              </div>
+              <div>
+                <div className="font-mono font-semibold text-emerald-700 tabular-nums">{baoCoCount}</div>
+                <div className="text-[11px] text-slate-500">
+                  Báo Có ({config.smartProLoaiCtBaoCo || 'BC'})
+                </div>
+              </div>
+              <div>
+                <div className="font-mono font-semibold text-red-700 tabular-nums">{baoNoCount}</div>
+                <div className="text-[11px] text-slate-500">
+                  Báo Nợ ({config.smartProLoaiCtBaoNo || 'BN'})
+                </div>
+              </div>
+              <div>
+                <div className="font-mono font-semibold text-slate-900 tabular-nums">{rows.length}</div>
+                <div className="text-[11px] text-slate-500">Báo cáo ĐC</div>
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-5 gap-2 text-center border border-slate-200 rounded-lg p-3 bg-slate-50 text-xs">
+              <div>
+                <div className="font-mono font-semibold text-slate-900 tabular-nums">{newKhCount}</div>
+                <div className="text-[11px] text-slate-500">KH mới</div>
+              </div>
+              <div>
+                <div className="font-mono font-semibold text-slate-900 tabular-nums">{newNccCount}</div>
+                <div className="text-[11px] text-slate-500">NCC mới</div>
+              </div>
+              <div>
+                <div className="font-mono font-semibold text-emerald-700 tabular-nums">{baoCoCount}</div>
+                <div className="text-[11px] text-slate-500">Báo Có (Thu)</div>
+              </div>
+              <div>
+                <div className="font-mono font-semibold text-red-700 tabular-nums">{baoNoCount}</div>
+                <div className="text-[11px] text-slate-500">Báo Nợ (Chi)</div>
+              </div>
+              <div>
+                <div className="font-mono font-semibold text-slate-900 tabular-nums">{rows.length}</div>
+                <div className="text-[11px] text-slate-500">Báo cáo ĐC</div>
+              </div>
+            </div>
+          )}
 
           {/* Blocking Error Gate */}
           {hasErrors && (
@@ -198,7 +295,7 @@ export function MisaExportModal({
                 )}
                 {validation.missingPartnerRows.length > 0 && (
                   <li>
-                    Có <strong>{validation.missingPartnerRows.length}</strong> dòng tài khoản 131/331/141 thiếu hoặc sai Mã đối tượng (MISA AMIS sẽ báo lỗi khi Import).
+                    Có <strong>{validation.missingPartnerRows.length}</strong> dòng tài khoản 131/331/141 thiếu hoặc sai Mã đối tượng ({activeSoftware.shortName} sẽ báo lỗi khi Import).
                   </li>
                 )}
                 {validation.taxRiskRows.length > 0 && (
@@ -219,11 +316,79 @@ export function MisaExportModal({
             </div>
           )}
 
+          {/* Software-specific Options */}
+          {config.softwareTarget === 'MISA_SME' && (
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div>
+                <div className="font-semibold text-slate-800">
+                  Tùy chọn sổ sách MISA SME (Cột &ldquo;Hiển thị trên sổ&rdquo;)
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  Áp dụng cho chứng từ Thu tiền gửi và Chi tiền gửi khi nạp vào MISA SME.NET
+                </div>
+              </div>
+              <select
+                value={config.misaSmeSoSach || 'Sổ tài chính'}
+                onChange={(e) =>
+                  setConfig({
+                    ...config,
+                    misaSmeSoSach: e.target.value as 'Sổ tài chính' | 'Sổ quản trị',
+                  })
+                }
+                className="h-8 px-2.5 text-xs border border-slate-300 rounded-md bg-white font-medium text-slate-800"
+              >
+                <option value="Sổ tài chính">Sổ tài chính</option>
+                <option value="Sổ quản trị">Sổ quản trị</option>
+              </select>
+            </div>
+          )}
+
+          {config.softwareTarget === 'SMART_PRO' && (
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5 text-xs">
+              <div>
+                <div className="font-semibold text-slate-800">
+                  Cấu hình Loại chứng từ Smart Pro (Cột LOAI_CT)
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  Xuất sẵn sheet gộp <span className="font-mono">SMARTPRO_CHUNG_TU_GOC</span> (nhập trực tiếp bằng phím F8 → Nhập phát sinh từ Excel) cùng sheet tách riêng Báo Có / Báo Nợ và <span className="font-mono">SMARTPRO_DMDT_MOI</span>.
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Mã LOAI_CT Báo Có (Thu NH)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.smartProLoaiCtBaoCo || 'BC'}
+                    onChange={(e) =>
+                      setConfig({ ...config, smartProLoaiCtBaoCo: e.target.value.toUpperCase() })
+                    }
+                    className="w-full h-8 px-2.5 font-mono text-xs border border-slate-200 rounded-md bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Mã LOAI_CT Báo Nợ (Chi NH)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.smartProLoaiCtBaoNo || 'BN'}
+                    onChange={(e) =>
+                      setConfig({ ...config, smartProLoaiCtBaoNo: e.target.value.toUpperCase() })
+                    }
+                    className="w-full h-8 px-2.5 font-mono text-xs border border-slate-200 rounded-md bg-white"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Export Parameters */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
             <div>
               <label className="block font-medium text-slate-700 mb-1">
-                Số tài khoản NH công ty (khớp MISA)
+                Số tài khoản NH công ty (khớp {activeSoftware.shortName})
               </label>
               <input
                 type="text"
@@ -242,7 +407,9 @@ export function MisaExportModal({
               />
             </div>
             <div>
-              <label className="block font-medium text-slate-700 mb-1">Kỳ đối chiếu (tên file &amp; nhật ký)</label>
+              <label className="block font-medium text-slate-700 mb-1">
+                Kỳ đối chiếu (tên file &amp; nhật ký)
+              </label>
               <input
                 type="text"
                 value={config.kyDoiChieu}
@@ -252,7 +419,9 @@ export function MisaExportModal({
               />
             </div>
             <div>
-              <label className="block font-medium text-slate-700 mb-1">Phương thức thanh toán mặc định</label>
+              <label className="block font-medium text-slate-700 mb-1">
+                Phương thức thanh toán mặc định
+              </label>
               <input
                 type="text"
                 value={config.phuongThucThanhToan}
@@ -343,7 +512,7 @@ export function MisaExportModal({
               >
                 <div className="font-semibold">1 file tổng hợp 5 sheet</div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
-                  Gồm đủ 5 sheet chuẩn MISA AMIS trong 1 file duy nhất
+                  Gồm đủ 5 sheet chuẩn {activeSoftware.shortName} trong 1 file duy nhất
                 </div>
               </button>
               <button
@@ -357,7 +526,7 @@ export function MisaExportModal({
               >
                 <div className="font-semibold">Xuất từng file .xlsx riêng lẻ</div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
-                  Tách riêng từng file để Import trực tiếp từng phân hệ MISA
+                  Tách riêng từng file để Import trực tiếp từng phân hệ {activeSoftware.shortName}
                 </div>
               </button>
             </div>
@@ -369,7 +538,7 @@ export function MisaExportModal({
               <div className="flex items-start gap-2 text-emerald-900 font-semibold">
                 <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
                 <span>
-                  Đã xuất thành công {exportResult.downloadedFiles.length} file Excel chuẩn MISA AMIS!
+                  Đã xuất thành công {exportResult.downloadedFiles.length} file Excel chuẩn {activeSoftware.name}!
                 </span>
               </div>
               <div className="text-emerald-800 font-mono text-[11px]">
@@ -421,10 +590,11 @@ export function MisaExportModal({
             className="flex items-center gap-2 h-9 px-5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 disabled:cursor-not-allowed rounded-lg transition-colors"
           >
             <Download className="w-4 h-4" />
-            Xuất file Excel MISA AMIS
+            Xuất file Excel {activeSoftware.shortName}
           </button>
         </div>
       </div>
     </div>
   );
 }
+

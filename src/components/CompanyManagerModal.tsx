@@ -55,7 +55,7 @@ export function CompanyManagerModal({
   const [mst, setMst] = useState('');
   const [tenCongTy, setTenCongTy] = useState('');
   const [tenVietTat, setTenVietTat] = useState('');
-  const [cheDoKeToan, setCheDoKeToan] = useState<AccountingRegime>('TT200');
+  const [cheDoKeToan, setCheDoKeToan] = useState<AccountingRegime>('TT99');
   const [confirmDeleteCompId, setConfirmDeleteCompId] = useState<string | null>(null);
 
   // Bank account state
@@ -119,7 +119,7 @@ export function CompanyManagerModal({
     setMst('');
     setTenCongTy('');
     setTenVietTat('');
-    setCheDoKeToan('TT200');
+    setCheDoKeToan('TT99');
   };
 
   const loadCompanyForm = (c: Company) => {
@@ -482,19 +482,38 @@ export function CompanyManagerModal({
                     <label className="block text-xs font-medium text-slate-700 mb-1">
                       Chế độ kế toán áp dụng
                     </label>
-                    <div className="grid grid-cols-2 gap-2">
-                      {(['TT200', 'TT133'] as const).map((regime) => (
+                    <div className="grid grid-cols-1 gap-1.5">
+                      {(
+                        [
+                          {
+                            id: 'TT99' as const,
+                            title: 'Thông tư 99/2025/TT-BTC (Mới nhất)',
+                            desc: 'TK 112 tiền gửi KKH · Phí 6427 · Lương 334 · Phí/Lệ phí 3339',
+                          },
+                          {
+                            id: 'TT200' as const,
+                            title: 'Thông tư 200/2014/TT-BTC',
+                            desc: 'Phí NH 6427 · Lương 3341 · Thuế/Phí khác 3338',
+                          },
+                          {
+                            id: 'TT133' as const,
+                            title: 'Thông tư 133/2016/TT-BTC (DNNVV)',
+                            desc: 'Phí NH 6422 · Lương 334 · Thuế/Phí khác 3338',
+                          },
+                        ] as const
+                      ).map((regime) => (
                         <button
-                          key={regime}
+                          key={regime.id}
                           type="button"
-                          onClick={() => setCheDoKeToan(regime)}
-                          className={`h-9 px-3 text-xs font-medium rounded-md border transition-colors ${
-                            cheDoKeToan === regime
-                              ? 'border-blue-700 bg-blue-50 text-blue-800'
-                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          onClick={() => setCheDoKeToan(regime.id)}
+                          className={`px-3 py-2 text-left rounded-md border transition-colors ${
+                            cheDoKeToan === regime.id
+                              ? 'border-blue-700 bg-blue-50 text-blue-900'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                           }`}
                         >
-                          {regime === 'TT200' ? 'Thông tư 200 (TK 6427)' : 'Thông tư 133 (TK 6422)'}
+                          <div className="text-xs font-semibold">{regime.title}</div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">{regime.desc}</div>
                         </button>
                       ))}
                     </div>
@@ -608,7 +627,7 @@ export function CompanyManagerModal({
                 <form onSubmit={handleSaveBankAccount} className="space-y-3 border border-slate-200 rounded-lg p-4 bg-slate-50/40">
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Số tài khoản (khớp chính xác MISA AMIS) *
+                      Số tài khoản (khớp MISA AMIS / MISA SME / Smart Pro) *
                     </label>
                     <input
                       type="text"
@@ -778,10 +797,10 @@ export function CompanyManagerModal({
               <div className="flex flex-wrap items-center justify-between gap-4 p-4 bg-slate-50 border border-slate-200 rounded-lg">
                 <div>
                   <h3 className="text-sm font-semibold text-slate-900">
-                    Đồng bộ Danh mục Đối tượng (DM_DoiTuong.xlsx) vào IndexedDB
+                    Đồng bộ Danh mục Đối tượng (MISA AMIS / MISA SME / Smart Pro DMDT)
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Chỉ cần nạp 1 lần cho mỗi công ty. Danh mục không cần chứa số tài khoản ngân hàng đối tác.
+                    Tự nhận diện cột danh mục xuất từ MISA AMIS, MISA SME và Smart Pro (MA_DT, TEN_DT, MA_SO_THUE, TK_CONG_NO). Chỉ cần nạp 1 lần cho mỗi công ty.
                   </p>
                 </div>
                 <div className="flex items-center gap-3">

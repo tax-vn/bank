@@ -193,7 +193,7 @@ export function UploadWizard({
           >
             <div className="sm:col-span-4">
               <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                Số tài khoản (MISA AMIS) *
+                Số tài khoản (MISA / Smart Pro) *
               </label>
               <input
                 type="text"
@@ -350,7 +350,7 @@ export function UploadWizard({
               </button>
             </div>
             <p className="text-xs text-slate-500">
-              Cột chuẩn: MST, Tên đối tượng, Số hóa đơn, Ngày hóa đơn, Tổng tiền thanh toán, Loại (Mua vào / Bán ra). Dùng để đối chiếu 1-1 và gợi ý thanh toán gộp 1-nhiều.
+              Tự nhận diện bảng kê xuất từ Tổng cục Thuế, MISA AMIS, MISA SME và Smart Pro (MST, Tên đối tượng, Số HĐ, Ngày HĐ, Tổng tiền, Loại). Dùng đối chiếu 1-1 và gợi ý gộp 1-nhiều.
             </p>
           </div>
 
@@ -425,9 +425,16 @@ export function UploadWizard({
             <button
               type="button"
               onClick={() => downloadSampleExcelTemplate('DM_DOI_TUONG')}
-              className="text-[11px] text-slate-600 hover:text-blue-700 hover:underline"
+              className="text-[11px] text-slate-600 hover:text-blue-700 hover:underline whitespace-nowrap shrink-0"
             >
-              Tải mẫu DM_DoiTuong
+              Mẫu DM MISA
+            </button>
+            <button
+              type="button"
+              onClick={() => downloadSampleExcelTemplate('SMARTPRO_DMDT')}
+              className="text-[11px] text-slate-600 hover:text-blue-700 hover:underline whitespace-nowrap shrink-0"
+            >
+              Mẫu DMDT Smart Pro
             </button>
             <select
               value={partnerImportMode}

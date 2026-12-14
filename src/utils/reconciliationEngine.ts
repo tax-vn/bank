@@ -77,7 +77,8 @@ export function suggestDefaultAccounts(
   descriptionUpper?: string
 ): { tkNo: string; tkCo: string } {
   if (category === 'PHI') {
-    return { tkNo: regime === 'TT200' ? '6427' : '6422', tkCo: '1121' };
+    // TT99 & TT200: 6427 (Chi phí dịch vụ mua ngoài); TT133: 6422 (Chi phí quản lý DN)
+    return { tkNo: regime === 'TT133' ? '6422' : '6427', tkCo: '1121' };
   }
   if (category === 'LAI') {
     return { tkNo: '1121', tkCo: '515' };
@@ -87,13 +88,20 @@ export function suggestDefaultAccounts(
     let tkNo = '33311';
     if (d.includes('TNDN')) tkNo = '3334';
     else if (d.includes('TNCN')) tkNo = '3335';
-    else if (d.includes('MON BAI') || d.includes('LE PHI')) tkNo = '3338';
+    else if (d.includes('MON BAI')) tkNo = regime === 'TT99' ? '3339' : '3338';
+    else if (d.includes('LE PHI') || d.includes('PHI NHA NUOC')) tkNo = '3339';
     return { tkNo, tkCo: '1121' };
   }
   if (category === 'BHXH') {
-    return { tkNo: '3383', tkCo: '1121' };
+    const d = descriptionUpper || '';
+    let tkNo = '3383';
+    if (d.includes('BHYT') && !d.includes('BHXH')) tkNo = '3384';
+    else if (d.includes('BHTN') && !d.includes('BHXH')) tkNo = '3386';
+    else if (d.includes('CONG DOAN') || d.includes('KPCD')) tkNo = '3382';
+    return { tkNo, tkCo: '1121' };
   }
   if (category === 'LUONG') {
+    // TT99 & TT133 dùng TK cấp 1 linh hoạt 334; TT200 dùng chi tiết 3341
     return { tkNo: regime === 'TT200' ? '3341' : '334', tkCo: '1121' };
   }
   if (category === 'NOP_TIEN') {

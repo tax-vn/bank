@@ -84,233 +84,16 @@ function buildTypedSheet(
   return ws;
 }
 
-export function exportMisaAmisWorkbooks(params: {
-  company: Company;
-  rows: ReconciledRow[];
-  newSessionPartners: Partner[];
-  config: MisaExportConfig;
-  validation: ValidationSummary;
-}): MisaExportResult {
-  const { company, rows, newSessionPartners, config, validation } = params;
-
-  const tyGia = Number(config.tyGia) || 1;
-  const loaiTien = (config.loaiTien || 'VND').trim().toUpperCase();
-
-  // Assign voucher numbers sequentially for Credit (Bao Co) and Debit (Bao No)
-  let nextCo = Math.max(1, Math.floor(config.soBatDauBaoCo));
-  let nextNo = Math.max(1, Math.floor(config.soBatDauBaoNo));
-  const rowVoucherMap = new Map<string, string>();
-
-  const baoCoRows: (string | number)[][] = [];
-  const baoNoRows: (string | number)[][] = [];
-
-  for (const row of rows) {
-    if (row.credit > 0) {
-      const voucherNo = formatVoucherNo(config.tienToBaoCo || 'NTT', nextCo++);
-      rowVoucherMap.set(row.id, voucherNo);
-      const soTien = Math.round(row.credit);
-      const quyDoi = Math.round(soTien * tyGia);
-      const lyDoThu =
-        row.matchTier === 'TIER1_NON_INVOICE' && row.nonInvoiceCategory === 'LAI'
-          ? 'Thu lãi tiền gửi ngân hàng'
-          : row.matchTier === 'TIER1_NON_INVOICE' && row.nonInvoiceCategory === 'NOP_TIEN'
-          ? 'Nộp tiền mặt vào ngân hàng'
-          : 'Thu tiền khách hàng';
-
-      baoCoRows.push([
-        row.transactionDate,             // 0: Ngày hạch toán (*)
-        row.transactionDate,             // 1: Ngày chứng từ (*)
-        voucherNo,                       // 2: Số chứng từ (*)
-        lyDoThu,                         // 3: Lý do thu
-        row.maDoiTuong,                  // 4: Mã đối tượng
-        row.tenDoiTuong,                 // 5: Tên đối tượng
-        row.diaChiDoiTuong,              // 6: Địa chỉ
-        config.soTaiKhoan,               // 7: Nộp vào TK
-        config.tenNganHang,              // 8: Mở tại ngân hàng
-        row.description,                 // 9: Diễn giải
-        loaiTien,                        // 10: Loại tiền
-        tyGia,                           // 11: Tỷ giá
-        row.description,                 // 12: Diễn giải hạch toán
-        row.tkNo,                        // 13: TK Nợ (*)
-        row.tkCo,                        // 14: TK Có (*)
-        soTien,                          // 15: Số tiền
-        quyDoi,                          // 16: Số tiền quy đổi
-        row.maDoiTuong,                  // 17: Mã đối tượng hạch toán
-        row.khoanMucCp || '',            // 18: Khoản mục CP
-      ]);
-    } else if (row.debit > 0) {
-      const voucherNo = formatVoucherNo(config.tienToBaoNo || 'UNC', nextNo++);
-      rowVoucherMap.set(row.id, voucherNo);
-      const soTien = Math.round(row.debit);
-      const quyDoi = Math.round(soTien * tyGia);
-
-      baoNoRows.push([
-        config.phuongThucThanhToan || 'Ủy nhiệm chi', // 0: Phương thức thanh toán
-        row.transactionDate,             // 1: Ngày hạch toán (*)
-        row.transactionDate,             // 2: Ngày chứng từ (*)
-        voucherNo,                       // 3: Số chứng từ (*)
-        config.soTaiKhoan,               // 4: Tài khoản chi (*)
-        config.tenNganHang,              // 5: Tên ngân hàng chi
-        row.maDoiTuong,                  // 6: Mã đối tượng
-        row.tenDoiTuong,                 // 7: Tên đối tượng
-        row.diaChiDoiTuong,              // 8: Địa chỉ
-        row.counterpartyAccount || '',   // 9: Tài khoản nhận
-        row.counterpartyBank || '',      // 10: Tên ngân hàng nhận
-        row.description,                 // 11: Nội dung thanh toán
-        loaiTien,                        // 12: Loại tiền
-        tyGia,                           // 13: Tỷ giá
-        row.description,                 // 14: Diễn giải hạch toán
-        row.tkNo,                        // 15: TK Nợ (*)
-        row.tkCo,                        // 16: TK Có (*)
-        soTien,                          // 17: Số tiền
-        quyDoi,                          // 18: Số tiền quy đổi
-        row.maDoiTuong,                  // 19: Mã đối tượng hạch toán
-        row.khoanMucCp || '',            // 20: Khoản mục CP
-      ]);
-    }
-  }
-
-  // Sheet 1: MISA_DM_KhachHang (new KH or KH_NCC created in session)
-  const khHeaders = [
-    'Là tổ chức/cá nhân',
-    'Mã khách hàng (*)',
-    'Tên khách hàng (*)',
-    'Mã số thuế',
-    'Địa chỉ',
-    'Điện thoại',
-    'Nhóm KH, NCC',
-    'TK công nợ phải thu',
-    'Là nhà cung cấp',
-  ];
-  const khNewPartners = newSessionPartners.filter(
-    (p) => p.loai === 'KH' || p.loai === 'KH_NCC'
-  );
-  const exportedAsBothCodes = new Set<string>(
-    khNewPartners
-      .filter((p) => p.loai === 'KH_NCC')
-      .map((p) => p.maDoiTuong.toUpperCase())
-  );
-  const khRows: (string | number)[][] = khNewPartners.map((p) => [
-    isOrganizationMst(p.mst) ? 'Tổ chức' : 'Cá nhân',
-    p.maDoiTuong,
-    p.tenDoiTuong,
-    p.mst,
-    p.diaChi,
-    p.dienThoai || '',
-    p.nhomKhNcc || '',
-    '131',
-    p.loai === 'KH_NCC' ? 'Có' : 'Không',
-  ]);
-  const wsKh = buildTypedSheet(
-    khHeaders,
-    khRows,
-    new Set([1, 3, 5, 7]),
-    new Set(),
-    [18, 18, 36, 16, 36, 15, 16, 18, 16]
-  );
-
-  // Sheet 2: MISA_DM_NhaCungCap (new NCC created in session, excluding KH_NCC already in KH sheet)
-  const nccHeaders = [
-    'Là tổ chức/cá nhân',
-    'Mã nhà cung cấp (*)',
-    'Tên nhà cung cấp (*)',
-    'Mã số thuế',
-    'Địa chỉ',
-    'Điện thoại',
-    'Nhóm KH, NCC',
-    'TK công nợ phải trả',
-    'Là khách hàng',
-  ];
-  const nccNewPartners = newSessionPartners.filter(
-    (p) => p.loai === 'NCC' && !exportedAsBothCodes.has(p.maDoiTuong.toUpperCase())
-  );
-  const nccRows: (string | number)[][] = nccNewPartners.map((p) => [
-    isOrganizationMst(p.mst) ? 'Tổ chức' : 'Cá nhân',
-    p.maDoiTuong,
-    p.tenDoiTuong,
-    p.mst,
-    p.diaChi,
-    p.dienThoai || '',
-    p.nhomKhNcc || '',
-    '331',
-    'Không',
-  ]);
-  const wsNcc = buildTypedSheet(
-    nccHeaders,
-    nccRows,
-    new Set([1, 3, 5, 7]),
-    new Set(),
-    [18, 18, 36, 16, 36, 15, 16, 18, 16]
-  );
-
-  // Sheet 3: MISA_ThuTienGui_BaoCo
-  const baoCoHeaders = [
-    'Ngày hạch toán (*)',
-    'Ngày chứng từ (*)',
-    'Số chứng từ (*)',
-    'Lý do thu',
-    'Mã đối tượng',
-    'Tên đối tượng',
-    'Địa chỉ',
-    'Nộp vào TK',
-    'Mở tại ngân hàng',
-    'Diễn giải',
-    'Loại tiền',
-    'Tỷ giá',
-    'Diễn giải hạch toán',
-    'TK Nợ (*)',
-    'TK Có (*)',
-    'Số tiền',
-    'Số tiền quy đổi',
-    'Mã đối tượng hạch toán',
-    'Khoản mục CP',
-  ];
-  const wsBaoCo = buildTypedSheet(
-    baoCoHeaders,
-    baoCoRows,
-    new Set([0, 1, 2, 4, 7, 13, 14, 17]),
-    new Set([11, 15, 16]),
-    [16, 16, 16, 22, 16, 32, 28, 18, 22, 40, 10, 10, 40, 10, 10, 16, 16, 18, 14]
-  );
-
-  // Sheet 4: MISA_ChiTienGui_BaoNo
-  const baoNoHeaders = [
-    'Phương thức thanh toán',
-    'Ngày hạch toán (*)',
-    'Ngày chứng từ (*)',
-    'Số chứng từ (*)',
-    'Tài khoản chi (*)',
-    'Tên ngân hàng chi',
-    'Mã đối tượng',
-    'Tên đối tượng',
-    'Địa chỉ',
-    'Tài khoản nhận',
-    'Tên ngân hàng nhận',
-    'Nội dung thanh toán',
-    'Loại tiền',
-    'Tỷ giá',
-    'Diễn giải hạch toán',
-    'TK Nợ (*)',
-    'TK Có (*)',
-    'Số tiền',
-    'Số tiền quy đổi',
-    'Mã đối tượng hạch toán',
-    'Khoản mục CP',
-  ];
-  const wsBaoNo = buildTypedSheet(
-    baoNoHeaders,
-    baoNoRows,
-    new Set([1, 2, 3, 4, 6, 9, 15, 16, 19]),
-    new Set([13, 17, 18]),
-    [20, 16, 16, 16, 18, 22, 16, 32, 28, 18, 22, 40, 10, 10, 40, 10, 10, 16, 16, 18, 14]
-  );
-
-  // Sheet 5: BaoCao_DoiChieu
+function buildReconciliationReportSheet(
+  rows: ReconciledRow[],
+  rowVoucherMap: Map<string, string>,
+  validation: ValidationSummary
+): { ws: XLSX.WorkSheet; count: number } {
   const reportHeaders = [
     'STT',
     'Ngày giao dịch',
     'Số tham chiếu NH',
-    'Số chứng từ MISA',
+    'Số chứng từ KT',
     'Diễn giải sao kê',
     'Phát sinh Nợ (Chi)',
     'Phát sinh Có (Thu)',
@@ -339,7 +122,9 @@ export function exportMisaAmisWorkbooks(params: {
     if (row.matchNote) diffNotes.push(row.matchNote);
     if (row.taxRiskWarning) diffNotes.push(row.taxRiskWarning);
     if (validation.hasBalanceError && row.rowIndex === 1) {
-      diffNotes.push(`Chênh lệch số dư cuối kỳ: ${validation.balanceVariance.toLocaleString('vi-VN')} đ`);
+      diffNotes.push(
+        `Chênh lệch số dư cuối kỳ: ${validation.balanceVariance.toLocaleString('vi-VN')} đ`
+      );
     }
 
     return [
@@ -362,7 +147,7 @@ export function exportMisaAmisWorkbooks(params: {
     ];
   });
 
-  const wsReport = buildTypedSheet(
+  const ws = buildTypedSheet(
     reportHeaders,
     reportRows,
     new Set([1, 2, 3, 7, 9, 10, 11, 12]),
@@ -370,53 +155,640 @@ export function exportMisaAmisWorkbooks(params: {
     [6, 14, 16, 16, 42, 16, 16, 14, 30, 15, 10, 10, 20, 26, 26, 42]
   );
 
-  const safeShort = company.tenVietTat.replace(/[^A-Za-z0-9_-]/g, '') || 'DN';
-  const safePeriod = (config.kyDoiChieu || 'KyHienTai').replace(/[^A-Za-z0-9_-]/g, '_');
+  return { ws, count: reportRows.length };
+}
+
+function getReasonForReceipt(row: ReconciledRow): string {
+  if (row.matchTier === 'TIER1_NON_INVOICE' && row.nonInvoiceCategory === 'LAI') {
+    return 'Thu lãi tiền gửi ngân hàng';
+  }
+  if (row.matchTier === 'TIER1_NON_INVOICE' && row.nonInvoiceCategory === 'NOP_TIEN') {
+    return 'Nộp tiền mặt vào ngân hàng';
+  }
+  return 'Thu tiền khách hàng';
+}
+
+function writeWorkbookOrSeparateFiles(
+  sheets: { name: string; ws: XLSX.WorkSheet; count: number; optionalEmpty?: boolean }[],
+  exportMode: 'COMBINED' | 'SEPARATE',
+  combinedFileName: string,
+  suffix: string
+): string[] {
   const downloadedFiles: string[] = [];
 
-  if (config.exportMode === 'COMBINED') {
+  if (exportMode === 'COMBINED') {
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, wsKh, 'MISA_DM_KhachHang');
-    XLSX.utils.book_append_sheet(wb, wsNcc, 'MISA_DM_NhaCungCap');
-    XLSX.utils.book_append_sheet(wb, wsBaoCo, 'MISA_ThuTienGui_BaoCo');
-    XLSX.utils.book_append_sheet(wb, wsBaoNo, 'MISA_ChiTienGui_BaoNo');
-    XLSX.utils.book_append_sheet(wb, wsReport, 'BaoCao_DoiChieu');
-
-    const fileName = `MISA_AMIS_${safeShort}_${safePeriod}.xlsx`;
-    XLSX.writeFile(wb, fileName);
-    downloadedFiles.push(fileName);
+    for (const s of sheets) {
+      XLSX.utils.book_append_sheet(wb, s.ws, s.name);
+    }
+    XLSX.writeFile(wb, combinedFileName);
+    downloadedFiles.push(combinedFileName);
   } else {
-    const sheets: { name: string; ws: XLSX.WorkSheet; count: number }[] = [
-      { name: 'MISA_DM_KhachHang', ws: wsKh, count: khRows.length },
-      { name: 'MISA_DM_NhaCungCap', ws: wsNcc, count: nccRows.length },
-      { name: 'MISA_ThuTienGui_BaoCo', ws: wsBaoCo, count: baoCoRows.length },
-      { name: 'MISA_ChiTienGui_BaoNo', ws: wsBaoNo, count: baoNoRows.length },
-      { name: 'BaoCao_DoiChieu', ws: wsReport, count: reportRows.length },
-    ];
-
-    for (const item of sheets) {
-      // Skip empty new-partner sheets when exporting individual files
-      if (
-        (item.name === 'MISA_DM_KhachHang' || item.name === 'MISA_DM_NhaCungCap') &&
-        item.count === 0
-      ) {
-        continue;
-      }
+    for (const s of sheets) {
+      if (s.optionalEmpty && s.count === 0) continue;
       const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, item.ws, item.name);
-      const fileName = `${item.name}_${safeShort}_${safePeriod}.xlsx`;
+      XLSX.utils.book_append_sheet(wb, s.ws, s.name);
+      const fileName = `${s.name}_${suffix}.xlsx`;
       XLSX.writeFile(wb, fileName);
       downloadedFiles.push(fileName);
     }
   }
 
+  return downloadedFiles;
+}
+
+export function exportAccountingWorkbooks(params: {
+  company: Company;
+  rows: ReconciledRow[];
+  newSessionPartners: Partner[];
+  config: MisaExportConfig;
+  validation: ValidationSummary;
+}): MisaExportResult {
+  const { company, rows, newSessionPartners, config, validation } = params;
+  const target = config.softwareTarget || 'MISA_AMIS';
+
+  const tyGia = Number(config.tyGia) || 1;
+  const loaiTien = (config.loaiTien || 'VND').trim().toUpperCase();
+
+  let nextCo = Math.max(1, Math.floor(config.soBatDauBaoCo));
+  let nextNo = Math.max(1, Math.floor(config.soBatDauBaoNo));
+  const rowVoucherMap = new Map<string, string>();
+
+  // Assign voucher numbers deterministically across all software targets
+  for (const row of rows) {
+    if (row.credit > 0) {
+      rowVoucherMap.set(row.id, formatVoucherNo(config.tienToBaoCo || 'NTT', nextCo++));
+    } else if (row.debit > 0) {
+      rowVoucherMap.set(row.id, formatVoucherNo(config.tienToBaoNo || 'UNC', nextNo++));
+    }
+  }
+
+  const khNewPartners = newSessionPartners.filter(
+    (p) => p.loai === 'KH' || p.loai === 'KH_NCC'
+  );
+  const exportedAsBothCodes = new Set<string>(
+    khNewPartners
+      .filter((p) => p.loai === 'KH_NCC')
+      .map((p) => p.maDoiTuong.toUpperCase())
+  );
+  const nccNewPartners = newSessionPartners.filter(
+    (p) => p.loai === 'NCC' && !exportedAsBothCodes.has(p.maDoiTuong.toUpperCase())
+  );
+
+  const safeShort = company.tenVietTat.replace(/[^A-Za-z0-9_-]/g, '') || 'DN';
+  const safePeriod = (config.kyDoiChieu || 'KyHienTai').replace(/[^A-Za-z0-9_-]/g, '_');
+  const suffix = `${safeShort}_${safePeriod}`;
+
+  const report = buildReconciliationReportSheet(rows, rowVoucherMap, validation);
+  const baoCoCount = rows.filter((r) => r.credit > 0).length;
+  const baoNoCount = rows.filter((r) => r.debit > 0).length;
+
+  // =========================================================================
+  // TARGET 1: MISA AMIS KẾ TOÁN (5 sheets)
+  // =========================================================================
+  if (target === 'MISA_AMIS') {
+    const khHeaders = [
+      'Là tổ chức/cá nhân',
+      'Mã khách hàng (*)',
+      'Tên khách hàng (*)',
+      'Mã số thuế',
+      'Địa chỉ',
+      'Điện thoại',
+      'Nhóm KH, NCC',
+      'TK công nợ phải thu',
+      'Là nhà cung cấp',
+    ];
+    const khRows: (string | number)[][] = khNewPartners.map((p) => [
+      isOrganizationMst(p.mst) ? 'Tổ chức' : 'Cá nhân',
+      p.maDoiTuong,
+      p.tenDoiTuong,
+      p.mst,
+      p.diaChi,
+      p.dienThoai || '',
+      p.nhomKhNcc || '',
+      '131',
+      p.loai === 'KH_NCC' ? 'Có' : 'Không',
+    ]);
+    const wsKh = buildTypedSheet(
+      khHeaders,
+      khRows,
+      new Set([1, 3, 5, 7]),
+      new Set(),
+      [18, 18, 36, 16, 36, 15, 16, 18, 16]
+    );
+
+    const nccHeaders = [
+      'Là tổ chức/cá nhân',
+      'Mã nhà cung cấp (*)',
+      'Tên nhà cung cấp (*)',
+      'Mã số thuế',
+      'Địa chỉ',
+      'Điện thoại',
+      'Nhóm KH, NCC',
+      'TK công nợ phải trả',
+      'Là khách hàng',
+    ];
+    const nccRows: (string | number)[][] = nccNewPartners.map((p) => [
+      isOrganizationMst(p.mst) ? 'Tổ chức' : 'Cá nhân',
+      p.maDoiTuong,
+      p.tenDoiTuong,
+      p.mst,
+      p.diaChi,
+      p.dienThoai || '',
+      p.nhomKhNcc || '',
+      '331',
+      'Không',
+    ]);
+    const wsNcc = buildTypedSheet(
+      nccHeaders,
+      nccRows,
+      new Set([1, 3, 5, 7]),
+      new Set(),
+      [18, 18, 36, 16, 36, 15, 16, 18, 16]
+    );
+
+    const baoCoRows: (string | number)[][] = [];
+    const baoNoRows: (string | number)[][] = [];
+
+    for (const row of rows) {
+      const voucherNo = rowVoucherMap.get(row.id) || '';
+      if (row.credit > 0) {
+        const soTien = Math.round(row.credit);
+        const quyDoi = Math.round(soTien * tyGia);
+        baoCoRows.push([
+          row.transactionDate,
+          row.transactionDate,
+          voucherNo,
+          getReasonForReceipt(row),
+          row.maDoiTuong,
+          row.tenDoiTuong,
+          row.diaChiDoiTuong,
+          config.soTaiKhoan,
+          config.tenNganHang,
+          row.description,
+          loaiTien,
+          tyGia,
+          row.description,
+          row.tkNo,
+          row.tkCo,
+          soTien,
+          quyDoi,
+          row.maDoiTuong,
+          row.khoanMucCp || '',
+        ]);
+      } else if (row.debit > 0) {
+        const soTien = Math.round(row.debit);
+        const quyDoi = Math.round(soTien * tyGia);
+        baoNoRows.push([
+          config.phuongThucThanhToan || 'Ủy nhiệm chi',
+          row.transactionDate,
+          row.transactionDate,
+          voucherNo,
+          config.soTaiKhoan,
+          config.tenNganHang,
+          row.maDoiTuong,
+          row.tenDoiTuong,
+          row.diaChiDoiTuong,
+          row.counterpartyAccount || '',
+          row.counterpartyBank || '',
+          row.description,
+          loaiTien,
+          tyGia,
+          row.description,
+          row.tkNo,
+          row.tkCo,
+          soTien,
+          quyDoi,
+          row.maDoiTuong,
+          row.khoanMucCp || '',
+        ]);
+      }
+    }
+
+    const wsBaoCo = buildTypedSheet(
+      [
+        'Ngày hạch toán (*)',
+        'Ngày chứng từ (*)',
+        'Số chứng từ (*)',
+        'Lý do thu',
+        'Mã đối tượng',
+        'Tên đối tượng',
+        'Địa chỉ',
+        'Nộp vào TK',
+        'Mở tại ngân hàng',
+        'Diễn giải',
+        'Loại tiền',
+        'Tỷ giá',
+        'Diễn giải hạch toán',
+        'TK Nợ (*)',
+        'TK Có (*)',
+        'Số tiền',
+        'Số tiền quy đổi',
+        'Mã đối tượng hạch toán',
+        'Khoản mục CP',
+      ],
+      baoCoRows,
+      new Set([0, 1, 2, 4, 7, 13, 14, 17]),
+      new Set([11, 15, 16]),
+      [16, 16, 16, 22, 16, 32, 28, 18, 22, 40, 10, 10, 40, 10, 10, 16, 16, 18, 14]
+    );
+
+    const wsBaoNo = buildTypedSheet(
+      [
+        'Phương thức thanh toán',
+        'Ngày hạch toán (*)',
+        'Ngày chứng từ (*)',
+        'Số chứng từ (*)',
+        'Tài khoản chi (*)',
+        'Tên ngân hàng chi',
+        'Mã đối tượng',
+        'Tên đối tượng',
+        'Địa chỉ',
+        'Tài khoản nhận',
+        'Tên ngân hàng nhận',
+        'Nội dung thanh toán',
+        'Loại tiền',
+        'Tỷ giá',
+        'Diễn giải hạch toán',
+        'TK Nợ (*)',
+        'TK Có (*)',
+        'Số tiền',
+        'Số tiền quy đổi',
+        'Mã đối tượng hạch toán',
+        'Khoản mục CP',
+      ],
+      baoNoRows,
+      new Set([1, 2, 3, 4, 6, 9, 15, 16, 19]),
+      new Set([13, 17, 18]),
+      [20, 16, 16, 16, 18, 22, 16, 32, 28, 18, 22, 40, 10, 10, 40, 10, 10, 16, 16, 18, 14]
+    );
+
+    const downloadedFiles = writeWorkbookOrSeparateFiles(
+      [
+        { name: 'MISA_DM_KhachHang', ws: wsKh, count: khRows.length, optionalEmpty: true },
+        { name: 'MISA_DM_NhaCungCap', ws: wsNcc, count: nccRows.length, optionalEmpty: true },
+        { name: 'MISA_ThuTienGui_BaoCo', ws: wsBaoCo, count: baoCoRows.length },
+        { name: 'MISA_ChiTienGui_BaoNo', ws: wsBaoNo, count: baoNoRows.length },
+        { name: 'BaoCao_DoiChieu', ws: report.ws, count: report.count },
+      ],
+      config.exportMode,
+      `MISA_AMIS_${suffix}.xlsx`,
+      suffix
+    );
+
+    return {
+      nextBaoCoNumber: nextCo,
+      nextBaoNoNumber: nextNo,
+      baoCoCount,
+      baoNoCount,
+      newCustomerCount: khRows.length,
+      newVendorCount: nccRows.length,
+      downloadedFiles,
+    };
+  }
+
+  // =========================================================================
+  // TARGET 2: MISA SME.NET (5 sheets chuẩn desktop MISA SME)
+  // =========================================================================
+  if (target === 'MISA_SME') {
+    const soSach = config.misaSmeSoSach || 'Sổ tài chính';
+
+    const smeKhRows: (string | number)[][] = khNewPartners.map((p) => [
+      p.maDoiTuong,
+      p.tenDoiTuong,
+      p.nhomKhNcc || '',
+      p.diaChi,
+      p.mst,
+      p.dienThoai || '',
+      '131',
+      isOrganizationMst(p.mst) ? 'Tổ chức' : 'Cá nhân',
+      p.loai === 'KH_NCC' ? 'Có' : 'Không',
+    ]);
+    const wsSmeKh = buildTypedSheet(
+      [
+        'Mã khách hàng (*)',
+        'Tên khách hàng (*)',
+        'Nhóm KH, NCC',
+        'Địa chỉ',
+        'Mã số thuế',
+        'Điện thoại',
+        'TK công nợ phải thu',
+        'Là tổ chức/cá nhân',
+        'Là nhà cung cấp',
+      ],
+      smeKhRows,
+      new Set([0, 4, 5, 6]),
+      new Set(),
+      [18, 36, 18, 36, 16, 15, 18, 18, 16]
+    );
+
+    const smeNccRows: (string | number)[][] = nccNewPartners.map((p) => [
+      p.maDoiTuong,
+      p.tenDoiTuong,
+      p.nhomKhNcc || '',
+      p.diaChi,
+      p.mst,
+      p.dienThoai || '',
+      '331',
+      isOrganizationMst(p.mst) ? 'Tổ chức' : 'Cá nhân',
+      'Không',
+    ]);
+    const wsSmeNcc = buildTypedSheet(
+      [
+        'Mã nhà cung cấp (*)',
+        'Tên nhà cung cấp (*)',
+        'Nhóm KH, NCC',
+        'Địa chỉ',
+        'Mã số thuế',
+        'Điện thoại',
+        'TK công nợ phải trả',
+        'Là tổ chức/cá nhân',
+        'Là khách hàng',
+      ],
+      smeNccRows,
+      new Set([0, 4, 5, 6]),
+      new Set(),
+      [18, 36, 18, 36, 16, 15, 18, 18, 16]
+    );
+
+    const smeThuRows: (string | number)[][] = [];
+    const smeChiRows: (string | number)[][] = [];
+
+    for (const row of rows) {
+      const voucherNo = rowVoucherMap.get(row.id) || '';
+      if (row.credit > 0) {
+        const soTien = Math.round(row.credit);
+        const quyDoi = Math.round(soTien * tyGia);
+        smeThuRows.push([
+          soSach,
+          row.tkCo.startsWith('131') ? 'Thu tiền khách hàng' : 'Thu khác',
+          row.transactionDate,
+          row.transactionDate,
+          voucherNo,
+          getReasonForReceipt(row),
+          row.maDoiTuong,
+          row.tenDoiTuong,
+          row.diaChiDoiTuong,
+          config.soTaiKhoan,
+          config.tenNganHang,
+          row.description,
+          loaiTien,
+          tyGia,
+          row.description,
+          row.tkNo,
+          row.tkCo,
+          soTien,
+          quyDoi,
+          row.maDoiTuong,
+          row.khoanMucCp || '',
+        ]);
+      } else if (row.debit > 0) {
+        const soTien = Math.round(row.debit);
+        const quyDoi = Math.round(soTien * tyGia);
+        smeChiRows.push([
+          soSach,
+          config.phuongThucThanhToan || 'Ủy nhiệm chi',
+          row.transactionDate,
+          row.transactionDate,
+          voucherNo,
+          config.soTaiKhoan,
+          config.tenNganHang,
+          row.maDoiTuong,
+          row.tenDoiTuong,
+          row.diaChiDoiTuong,
+          row.counterpartyAccount || '',
+          row.counterpartyBank || '',
+          row.description,
+          loaiTien,
+          tyGia,
+          row.description,
+          row.tkNo,
+          row.tkCo,
+          soTien,
+          quyDoi,
+          row.maDoiTuong,
+          row.khoanMucCp || '',
+        ]);
+      }
+    }
+
+    const wsSmeThu = buildTypedSheet(
+      [
+        'Hiển thị trên sổ',
+        'Hình thức thu',
+        'Ngày hạch toán (*)',
+        'Ngày chứng từ (*)',
+        'Số chứng từ (*)',
+        'Lý do thu',
+        'Mã đối tượng',
+        'Tên đối tượng',
+        'Địa chỉ',
+        'Nộp vào TK (*)',
+        'Mở tại ngân hàng',
+        'Diễn giải',
+        'Loại tiền',
+        'Tỷ giá',
+        'Diễn giải (Hạch toán)',
+        'TK Nợ (*)',
+        'TK Có (*)',
+        'Số tiền',
+        'Số tiền quy đổi',
+        'Đối tượng',
+        'Khoản mục CP',
+      ],
+      smeThuRows,
+      new Set([2, 3, 4, 6, 9, 15, 16, 19]),
+      new Set([13, 17, 18]),
+      [16, 20, 16, 16, 16, 22, 16, 32, 28, 18, 22, 40, 10, 10, 40, 10, 10, 16, 16, 16, 14]
+    );
+
+    const wsSmeChi = buildTypedSheet(
+      [
+        'Hiển thị trên sổ',
+        'Phương thức thanh toán',
+        'Ngày hạch toán (*)',
+        'Ngày chứng từ (*)',
+        'Số chứng từ (*)',
+        'Tài khoản chi (*)',
+        'Tên ngân hàng chi',
+        'Mã đối tượng',
+        'Tên đối tượng',
+        'Địa chỉ',
+        'Tài khoản nhận',
+        'Tên ngân hàng nhận',
+        'Nội dung thanh toán',
+        'Loại tiền',
+        'Tỷ giá',
+        'Diễn giải (Hạch toán)',
+        'TK Nợ (*)',
+        'TK Có (*)',
+        'Số tiền',
+        'Số tiền quy đổi',
+        'Đối tượng',
+        'Khoản mục CP',
+      ],
+      smeChiRows,
+      new Set([2, 3, 4, 5, 7, 10, 16, 17, 20]),
+      new Set([14, 18, 19]),
+      [16, 20, 16, 16, 16, 18, 22, 16, 32, 28, 18, 22, 40, 10, 10, 40, 10, 10, 16, 16, 16, 14]
+    );
+
+    const downloadedFiles = writeWorkbookOrSeparateFiles(
+      [
+        { name: 'SME_DM_KhachHang', ws: wsSmeKh, count: smeKhRows.length, optionalEmpty: true },
+        { name: 'SME_DM_NhaCungCap', ws: wsSmeNcc, count: smeNccRows.length, optionalEmpty: true },
+        { name: 'SME_ThuTienGui', ws: wsSmeThu, count: smeThuRows.length },
+        { name: 'SME_ChiTienGui', ws: wsSmeChi, count: smeChiRows.length },
+        { name: 'BaoCao_DoiChieu', ws: report.ws, count: report.count },
+      ],
+      config.exportMode,
+      `MISA_SME_${suffix}.xlsx`,
+      suffix
+    );
+
+    return {
+      nextBaoCoNumber: nextCo,
+      nextBaoNoNumber: nextNo,
+      baoCoCount,
+      baoNoCount,
+      newCustomerCount: smeKhRows.length,
+      newVendorCount: smeNccRows.length,
+      downloadedFiles,
+    };
+  }
+
+  // =========================================================================
+  // TARGET 3: SMART PRO (Công ty Phần mềm Năng Động — CHUNG_TU_GOC + DMDT)
+  // =========================================================================
+  const loaiCtBc = (config.smartProLoaiCtBaoCo || 'BC').trim().toUpperCase();
+  const loaiCtBn = (config.smartProLoaiCtBaoNo || 'BN').trim().toUpperCase();
+
+  const spHeaders = [
+    'LOAI_CT',
+    'NGAY_CT',
+    'SO_CT',
+    'CHUNG_TU_GOC',
+    'NGAY_HD',
+    'SO_HD',
+    'DIEN_GIAI',
+    'TK_NO',
+    'TK_CO',
+    'MA_DT_NO',
+    'MA_DT_CO',
+    'TEN_DT',
+    'MST_DT',
+    'SO_TIEN',
+    'LOAI_TIEN',
+    'TY_GIA',
+    'SO_TIEN_NT',
+    'SO_TK_NH',
+    'TEN_NH',
+    'KMCP',
+  ];
+
+  const spAllRows: (string | number)[][] = [];
+  const spBcRows: (string | number)[][] = [];
+  const spBnRows: (string | number)[][] = [];
+
+  for (const row of rows) {
+    const isCredit = row.credit > 0;
+    const isDebit = row.debit > 0;
+    if (!isCredit && !isDebit) continue;
+
+    const voucherNo = rowVoucherMap.get(row.id) || '';
+    const rawAmount = Math.round(isCredit ? row.credit : row.debit);
+    const vndAmount = Math.round(rawAmount * tyGia);
+    const ntAmount = loaiTien === 'VND' ? 0 : rawAmount;
+    const firstInv = row.matchedInvoices[0];
+    const invNos = row.matchedInvoices.map((i) => i.soHoaDon).join(', ');
+
+    // Smart Pro tách MA_DT_NO và MA_DT_CO theo tài khoản công nợ (131/331/141)
+    const maDtNo =
+      row.tkNo.startsWith('131') || row.tkNo.startsWith('331') || row.tkNo.startsWith('141')
+        ? row.maDoiTuong
+        : '';
+    const maDtCo =
+      row.tkCo.startsWith('131') || row.tkCo.startsWith('331') || row.tkCo.startsWith('141')
+        ? row.maDoiTuong
+        : '';
+
+    const spRow: (string | number)[] = [
+      isCredit ? loaiCtBc : loaiCtBn, // 0: LOAI_CT
+      row.transactionDate,            // 1: NGAY_CT
+      voucherNo,                      // 2: SO_CT
+      row.refNo || voucherNo,         // 3: CHUNG_TU_GOC
+      firstInv?.ngayHoaDon || '',     // 4: NGAY_HD
+      invNos,                         // 5: SO_HD
+      row.description,                // 6: DIEN_GIAI
+      row.tkNo,                       // 7: TK_NO
+      row.tkCo,                       // 8: TK_CO
+      maDtNo,                         // 9: MA_DT_NO
+      maDtCo,                         // 10: MA_DT_CO
+      row.tenDoiTuong,                // 11: TEN_DT
+      row.mstDoiTuong,                // 12: MST_DT
+      vndAmount,                      // 13: SO_TIEN
+      loaiTien,                       // 14: LOAI_TIEN
+      tyGia,                          // 15: TY_GIA
+      ntAmount,                       // 16: SO_TIEN_NT
+      config.soTaiKhoan,              // 17: SO_TK_NH
+      config.tenNganHang,             // 18: TEN_NH
+      row.khoanMucCp || '',           // 19: KMCP
+    ];
+
+    spAllRows.push(spRow);
+    if (isCredit) spBcRows.push(spRow);
+    else spBnRows.push(spRow);
+  }
+
+  const spTextCols = new Set([0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 12, 14, 17]);
+  const spNumCols = new Set([13, 15, 16]);
+  const spWidths = [10, 14, 16, 18, 14, 18, 42, 10, 10, 14, 14, 30, 16, 16, 10, 10, 16, 18, 24, 14];
+
+  const wsSpAll = buildTypedSheet(spHeaders, spAllRows, spTextCols, spNumCols, spWidths);
+  const wsSpBc = buildTypedSheet(spHeaders, spBcRows, spTextCols, spNumCols, spWidths);
+  const wsSpBn = buildTypedSheet(spHeaders, spBnRows, spTextCols, spNumCols, spWidths);
+
+  const spDmdtRows: (string | number)[][] = newSessionPartners.map((p) => [
+    p.maDoiTuong,
+    p.tenDoiTuong,
+    p.mst,
+    p.diaChi,
+    p.dienThoai || '',
+    p.loai,
+    p.loai === 'NCC' ? '331' : '131',
+    p.nhomKhNcc || '',
+  ]);
+  const wsSpDmdt = buildTypedSheet(
+    ['MA_DT', 'TEN_DT', 'MA_SO_THUE', 'DIA_CHI', 'DIEN_THOAI', 'LOAI_DT', 'TK_CONG_NO', 'NHOM_DT'],
+    spDmdtRows,
+    new Set([0, 2, 4, 5, 6]),
+    new Set(),
+    [16, 36, 16, 36, 15, 12, 14, 18]
+  );
+
+  const downloadedFiles = writeWorkbookOrSeparateFiles(
+    [
+      { name: 'SMARTPRO_DMDT_MOI', ws: wsSpDmdt, count: spDmdtRows.length, optionalEmpty: true },
+      { name: 'SMARTPRO_CHUNG_TU_GOC', ws: wsSpAll, count: spAllRows.length },
+      { name: 'SMARTPRO_BAO_CO', ws: wsSpBc, count: spBcRows.length },
+      { name: 'SMARTPRO_BAO_NO', ws: wsSpBn, count: spBnRows.length },
+      { name: 'BaoCao_DoiChieu', ws: report.ws, count: report.count },
+    ],
+    config.exportMode,
+    `SMARTPRO_${suffix}.xlsx`,
+    suffix
+  );
+
   return {
     nextBaoCoNumber: nextCo,
     nextBaoNoNumber: nextNo,
-    baoCoCount: baoCoRows.length,
-    baoNoCount: baoNoRows.length,
-    newCustomerCount: khRows.length,
-    newVendorCount: nccRows.length,
+    baoCoCount,
+    baoNoCount,
+    newCustomerCount: khNewPartners.length,
+    newVendorCount: nccNewPartners.length,
     downloadedFiles,
   };
 }
+
+// Keep backwards-compatible alias
+export const exportMisaAmisWorkbooks = exportAccountingWorkbooks;
