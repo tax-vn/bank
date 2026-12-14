@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Hướng Dẫn Sử Dụng — Sổ Ngân Hàng Pro</title>
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <style>
+      :root {
+        --navy: #0f2347;
+        --blue: #1d4ed8;
+        --emerald: #047857;
+        --amber: #b45309;
+        --red: #b91c1c;
+        --text: #0f172a;
+        --muted: #475569;
+        --border: #e2e8f0;
+        --bg: #f8fafc;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: "Plus Jakarta Sans", "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: var(--text);
+        background: var(--bg);
+        line-height: 1.65;
+        font-size: 14px;
+      }
+      .wrap {
+        max-width: 920px;
+        margin: 32px auto;
+        background: #ffffff;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 40px 48px;
+      }
+      .top-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 10px;
+        margin-bottom: 20px;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 14px;
+        font-size: 13px;
+        font-weight: 600;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: #fff;
+        color: var(--text);
+        cursor: pointer;
+        text-decoration: none;
+      }
+      .btn-primary {
+        background: var(--blue);
+        border-color: var(--blue);
+        color: #fff;
+      }
+      .doc-header {
+        border-bottom: 2px solid var(--navy);
+        padding-bottom: 20px;
+        margin-bottom: 28px;
+      }
+      .kicker {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--blue);
+        margin-bottom: 6px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 26px;
+        line-height: 1.25;
+        color: var(--navy);
+      }
+      .subtitle {
+        margin: 0;
+        color: var(--muted);
+        font-size: 14px;
+      }
+      h2 {
+        margin: 32px 0 12px;
+        font-size: 18px;
+        color: var(--navy);
+        border-bottom: 1px solid var(--border);
+        padding-bottom: 6px;
+      }
+      h3 {
+        margin: 20px 0 8px;
+        font-size: 15px;
+        color: #1e293b;
+      }
+      p { margin: 8px 0; }
+      ul, ol { margin: 8px 0 14px; padding-left: 22px; }
+      li { margin-bottom: 6px; }
+      code {
+        font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12.5px;
+        background: #f1f5f9;
+        padding: 1px 5px;
+        border-radius: 4px;
+        color: #0f172a;
+      }
+      .callout {
+        padding: 14px 16px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: #f8fafc;
+        margin: 14px 0;
+        font-size: 13.5px;
+      }
+      .callout-warn {
+        background: #fffbeb;
+        border-color: #fde68a;
+        color: #78350f;
+      }
+      .grid-3 {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+        margin: 14px 0;
+      }
+      .box {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 12px 14px;
+        background: #fff;
+      }
+      .box-title {
+        font-weight: 700;
+        font-size: 13px;
+        margin-bottom: 4px;
+        color: var(--navy);
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 14px 0;
+        font-size: 13px;
+      }
+      th, td {
+        border: 1px solid var(--border);
+        padding: 8px 10px;
+        text-align: left;
+        vertical-align: top;
+      }
+      th {
+        background: #f1f5f9;
+        font-weight: 600;
+        color: var(--navy);
+      }
+      .footer {
+        margin-top: 36px;
+        padding-top: 16px;
+        border-top: 1px solid var(--border);
+        font-size: 12px;
+        color: var(--muted);
+        display: flex;
+        justify-content: space-between;
+      }
+      @media (max-width: 720px) {
+        .wrap { margin: 0; border-radius: 0; padding: 24px 18px; }
+        .grid-3 { grid-template-columns: 1fr; }
+      }
+      @media print {
+        body { background: #fff; font-size: 12.5px; }
+        .wrap { margin: 0; border: none; padding: 0; max-width: 100%; }
+        .top-actions { display: none; }
+        h2 { page-break-after: avoid; }
+        table, .box, .callout { page-break-inside: avoid; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="top-actions">
+        <button class="btn btn-primary" onclick="window.print()">In / Lưu thành PDF</button>
+      </div>
+
+      <header class="doc-header">
+        <div class="kicker">Tài liệu hướng dẫn sử dụng dành cho Kế toán doanh nghiệp &amp; Kế toán dịch vụ</div>
+        <h1>Sổ Ngân Hàng Pro — Đối Chiếu Sao Kê &amp; Xuất Import MISA AMIS</h1>
+        <p class="subtitle">
+          Ứng dụng chạy 100% cục bộ trên trình duyệt (Local-First IndexedDB) · Quản lý đa công ty cô lập · Tự động nhận diện sao kê ngân hàng Việt Nam · Xuất chuẩn 5 sheet MISA AMIS Kế toán.
+        </p>
+      </header>
+
+      <h2>01. Kiến trúc bảo mật cục bộ &amp; Nguyên tắc dữ liệu</h2>
+      <div class="grid-3">
+        <div class="box">
+          <div class="box-title">100% Tại máy người dùng</div>
+          Đọc/ghi file Excel hoàn toàn bằng SheetJS trong trình duyệt, không gửi sao kê hay hóa đơn lên bất kỳ máy chủ nào.
+        </div>
+        <div class="box">
+          <div class="box-title">Lưu trữ dài hạn IndexedDB</div>
+          Lưu trữ hàng nghìn đối tượng, nhiều tài khoản ngân hàng và bảng quy tắc riêng cho từng doanh nghiệp theo MST.
+        </div>
+        <div class="box">
+          <div class="box-title">Sao lưu chủ động (.json)</div>
+          Xuất/khôi phục toàn bộ hoặc riêng 1 công ty dưới dạng file <code>.json</code> để chuyển máy hoặc lưu dự phòng.
+        </div>
+      </div>
+
+      <h2>02. Khởi tạo Đa Công Ty &amp; Đồng bộ Danh mục ban đầu</h2>
+      <ol>
+        <li>
+          <strong>Chạy thử nhanh:</strong> Tại màn hình chào mừng lần đầu, bấm <strong>“Tạo 1 công ty dữ liệu mẫu”</strong> để trải nghiệm ngay toàn bộ luồng đối chiếu 3 tầng, 3 chốt kiểm soát lỗi và xuất file MISA AMIS.
+        </li>
+        <li>
+          <strong>Thêm hồ sơ công ty thực tế:</strong> Bấm <strong>“+ Thêm công ty”</strong> → nhập <code>MST</code> (duy nhất), <code>Tên viết tắt</code>, <code>Tên đầy đủ</code> và chọn Chế độ kế toán <code>Thông tư 200</code> (TK phí <code>6427</code>) hoặc <code>Thông tư 133</code> (TK phí <code>6422</code>).
+        </li>
+        <li>
+          <strong>Khai báo tài khoản ngân hàng:</strong> Vào <strong>Quản trị Công ty → Tài khoản Ngân hàng</strong>, nhập chính xác <code>Số tài khoản</code> khớp trên MISA AMIS, tiền tố &amp; số chứng từ bắt đầu cho Báo Có (<code>NTT</code>) và Báo Nợ (<code>UNC</code>).
+        </li>
+        <li>
+          <strong>Đồng bộ Danh mục Đối tượng (<code>DM_DoiTuong.xlsx</code>):</strong> Chỉ cần nạp 1 lần cho mỗi công ty theo chế độ <em>Cập nhật bổ sung (Upsert)</em> hoặc <em>Thay thế toàn bộ</em>. Danh mục không yêu cầu lưu STK ngân hàng của khách hàng/nhà cung cấp.
+        </li>
+      </ol>
+      <div class="callout">
+        <strong>Cô lập dữ liệu đa công ty:</strong> Khi chuyển sang công ty khác bằng bộ chọn góc trên trái (<code>Tên viết tắt — MST</code>), ứng dụng lập tức xóa phiên đối chiếu đang mở và nạp đúng tài khoản ngân hàng, danh mục đối tượng, quy tắc ánh xạ của công ty mới chọn.
+      </div>
+
+      <h2>03. Quy trình Đối chiếu Sao kê 5 Bước</h2>
+
+      <h3>Bước 1: Chọn Tài khoản &amp; Tải file kỳ đối chiếu</h3>
+      <ul>
+        <li>Chọn đúng tài khoản ngân hàng của công ty đang làm việc (hoặc bấm <em>Thêm nhanh tài khoản</em> ngay tại màn hình).</li>
+        <li>Tải lên <strong>File Sao kê Ngân hàng</strong> (<code>.xlsx</code>, <code>.xls</code>, <code>.csv</code>) và <strong>Bảng kê Hóa đơn Mua vào / Bán ra</strong>.</li>
+        <li>Có thể bấm <strong>“Từ khóa Tầng 1”</strong> để bổ sung/tùy chỉnh các từ khóa nhận diện phí, lãi, thuế, BHXH, lương, nộp/rút tiền, chuyển nội bộ.</li>
+      </ul>
+
+      <h3>Bước 2: Tự động Nhận diện Cột Sao kê</h3>
+      <ul>
+        <li>Hệ thống tự động nhận diện cấu trúc của <strong>Vietcombank, ACB, BIDV, Sacombank, Techcombank, MB Bank, VietinBank, VPBank</strong> và các ngân hàng khác; tự cắt bỏ các dòng tiêu đề thừa phía trên và loại bỏ dòng <em>Số dư đầu/cuối kỳ, Tổng phát sinh, Chữ ký</em>.</li>
+        <li>Tích chọn <strong>“Lưu cấu hình ghép cột cho tài khoản này”</strong> để các kỳ sau tự động áp dụng lại mà không phải chỉnh tay.</li>
+      </ul>
+
+      <h3>Bước 3: Động cơ Đối chiếu 3 Tầng &amp; Ánh xạ Mã Đối tượng 3 Lớp</h3>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 24%;">Tầng / Lớp xử lý</th>
+            <th>Cơ chế hoạt động &amp; Thao tác kế toán</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Tầng 1: Không hóa đơn</strong></td>
+            <td>Tự động phân loại Phí NH, Lãi tiền gửi, Thuế NSNN, BHXH, Lương, Nộp tiền mặt, Rút tiền mặt, Chuyển khoản nội bộ.</td>
+          </tr>
+          <tr>
+            <td><strong>Tầng 2: Khớp 1-1 chính xác</strong></td>
+            <td>Khớp giao dịch sao kê với 1 hóa đơn cùng chiều tiền (Thu ↔ Bán ra, Chi ↔ Mua vào) và bằng đúng số tiền. Nếu nhiều hóa đơn trùng tiền, ưu tiên: (a) chứa số hóa đơn, (b) khớp tên lõi, (c) ngày hóa đơn gần nhất ≤ ngày giao dịch.</td>
+          </tr>
+          <tr>
+            <td><strong>Tầng 3: Gợi ý gộp 1-nhiều</strong></td>
+            <td>Với giao dịch chưa khớp 1-1 nhưng đã nhận diện được đối tượng, chạy thuật toán tổ hợp tổng (Subset Sum an toàn) trên các hóa đơn chưa thanh toán của MST đó. Bấm <strong>“Xác nhận khớp”</strong> ngay tại dòng.</td>
+          </tr>
+          <tr>
+            <td><strong>Ánh xạ mã — Ưu tiên 1 (Xanh lá)</strong></td>
+            <td>Khớp chính xác qua <code>MST</code> từ hóa đơn đã đối chiếu. Độ tin cậy cao.</td>
+          </tr>
+          <tr>
+            <td><strong>Ánh xạ mã — Ưu tiên 2 (Xanh dương)</strong></td>
+            <td>Khớp theo bảng quy tắc riêng của công ty đã lưu trong IndexedDB (từ khóa diễn giải không dấu hoặc STK đối ứng nếu sao kê có xuất).</td>
+          </tr>
+          <tr>
+            <td><strong>Ánh xạ mã — Ưu tiên 3 (Vàng)</strong></td>
+            <td>So khớp tên lõi gần đúng (≥ 75%). Kế toán bấm <strong>“Duyệt mã”</strong> hoặc <strong>“Đổi mã”</strong>.</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        <strong>Mẹo tăng tốc cho kỳ sau:</strong> Bấm <strong>“Học quy tắc hàng loạt”</strong> để trích xuất tên viết tắt đặc trưng hoặc STK đối ứng từ các dòng đã khớp chuẩn Ưu tiên 1 vào IndexedDB của công ty hiện tại. Với đối tượng mới chưa có trong danh mục, bấm <strong>“Tạo mới”</strong> ngay tại dòng — đối tượng sẽ lưu ngay vào IndexedDB và tự động tách ra sheet tạo mới khi xuất MISA.
+      </p>
+
+      <h3>Bước 4: Định khoản tự động &amp; 3 Chốt Kiểm Soát Lỗi Bắt Buộc</h3>
+      <p>Hệ thống tự đề xuất cặp tài khoản theo chế độ kế toán (<code>TT200</code> / <code>TT133</code>) và cho phép sửa trực tiếp trên từng dòng:</p>
+      <ul>
+        <li><strong>Chốt 1 — Đối chiếu số dư sao kê:</strong> Nhập <em>Số dư đầu kỳ</em> và <em>Số dư cuối kỳ (theo PDF ngân hàng)</em>. Hệ thống tự tính <code>Đầu kỳ + Tổng Có - Tổng Nợ</code> và báo đỏ nếu lệch khác 0.</li>
+        <li><strong>Chốt 2 — Bắt buộc mã công nợ:</strong> Báo lỗi đỏ mọi dòng có tài khoản bắt đầu bằng <code>131</code>, <code>331</code>, <code>141</code> nhưng trống Mã đối tượng hoặc mã chưa tồn tại trong danh mục.</li>
+        <li><strong>Chốt 3 — Cảnh báo rủi ro khấu trừ thuế:</strong> Cảnh báo vàng khi khoản chi khớp số tiền hóa đơn mua vào nhưng tên người thụ hưởng trên sao kê lệch hoàn toàn với tên người bán trên hóa đơn.</li>
+      </ul>
+
+      <h3>Bước 5: Xuất Excel 5 Sheet chuẩn Import vào MISA AMIS Kế toán</h3>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 28%;">Tên Sheet</th>
+            <th>Nội dung &amp; Thứ tự Import vào MISA AMIS</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>MISA_DM_KhachHang</code></td>
+            <td><strong>Import trước (nếu có dòng mới):</strong> Chỉ gồm Khách hàng / KH kiêm NCC mới tạo trong phiên. Tự xác định Tổ chức (MST 10 hoặc 13 số) / Cá nhân.</td>
+          </tr>
+          <tr>
+            <td><code>MISA_DM_NhaCungCap</code></td>
+            <td><strong>Import trước (nếu có dòng mới):</strong> Chỉ gồm Nhà cung cấp mới tạo trong phiên (đã tự loại trừ mã đã xuất ở sheet KH có <code>Là nhà cung cấp = Có</code>).</td>
+          </tr>
+          <tr>
+            <td><code>MISA_ThuTienGui_BaoCo</code></td>
+            <td>Toàn bộ dòng Phát sinh Có &gt; 0, tự đánh số chứng từ nối tiếp theo cấu hình tài khoản ngân hàng.</td>
+          </tr>
+          <tr>
+            <td><code>MISA_ChiTienGui_BaoNo</code></td>
+            <td>Toàn bộ dòng Phát sinh Nợ &gt; 0, kèm phương thức thanh toán, tài khoản chi/nhận và định khoản chi tiết.</td>
+          </tr>
+          <tr>
+            <td><code>BaoCao_DoiChieu</code></td>
+            <td>Báo cáo lưu hồ sơ kế toán: toàn bộ dòng sao kê kèm Số chứng từ MISA, Số hóa đơn đối chiếu, Nguồn ánh xạ mã và Ghi chú chênh lệch.</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="callout callout-warn">
+        <strong>Quan trọng sau khi xuất Excel:</strong> Bấm <strong>“Cập nhật số chứng từ tiếp theo &amp; Lưu nhật ký kỳ đối chiếu”</strong> trong hộp thoại xuất MISA để kỳ sau tự đánh số chứng từ nối tiếp chính xác. Không mở file xuất ra rồi lưu đè thành CSV để tránh Excel làm mất số <code>0</code> ở đầu MST/STK.
+      </div>
+
+      <h2>04. Tùy chỉnh Giao diện &amp; Thương hiệu Riêng</h2>
+      <ul>
+        <li>Bấm nút <strong>“Giao diện”</strong> trên thanh điều hướng trên cùng để tùy chỉnh:</li>
+        <li><strong>Màu nền:</strong> 6 tông nền dịu mắt (Xám sáng, Trắng tinh khiết, Kem dịu mắt, Xanh sương nhẹ, Xanh ngọc dịu, Ghi trung tính) hoặc chọn bất kỳ mã màu tùy ý.</li>
+        <li><strong>Phông chữ &amp; Cỡ chữ:</strong> 5 bộ phông chữ tiếng Việt chuẩn nét cùng 4 mức cỡ chữ (<code>14px</code> – <code>18px</code>).</li>
+        <li><strong>Logo &amp; Icon thương hiệu riêng:</strong> Đổi tên thương hiệu / đại lý thuế, tải lên hình ảnh Logo thanh tiêu đề và Icon riêng (tự động cập nhật Favicon trên tab trình duyệt).</li>
+      </ul>
+
+      <h2>05. Sao lưu, Khôi phục &amp; Câu hỏi thường gặp</h2>
+      <ul>
+        <li><strong>Sao lưu dữ liệu:</strong> Vào <strong>Sao lưu / Khôi phục</strong> → tải file <code>.json</code> định kỳ (toàn bộ hoặc riêng 1 công ty). Khi đổi máy tính, chỉ cần dùng chức năng <strong>Khôi phục</strong> (chọn <em>Gộp</em> hoặc <em>Ghi đè</em>).</li>
+        <li><strong>Sao kê có nhiều dòng đầu bảng/logo ngân hàng:</strong> Không cần chỉnh sửa file Excel trước khi tải lên — bộ nhận diện tự động dò dòng tiêu đề trong 25 dòng đầu tiên và bỏ qua các dòng tổng cộng ở cuối bảng.</li>
+        <li><strong>Số tiền sao kê có dấu phẩy/chấm kiểu Anh/Việt hoặc số âm trong ngoặc đơn:</strong> Hệ thống tự chuẩn hóa bằng <code>parseBankAmount</code>.</li>
+      </ul>
+
+      <footer class="footer">
+        <span>Sổ Ngân Hàng Pro — Tài liệu Hướng dẫn Sử dụng</span>
+        <span>Hỗ trợ lưu trữ 100% cục bộ trên trình duyệt</span>
+      </footer>
+    </div>
+  </body>
+</html>

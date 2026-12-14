@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  BookOpen,
   Building2,
   Database,
   HardDrive,
+  Palette,
   Plus,
   Settings,
   Sparkles,
@@ -50,6 +52,16 @@ import { ColumnMapper } from './components/ColumnMapper';
 import { ReconciliationTable } from './components/ReconciliationTable';
 import { MappingRulesModal } from './components/MappingRulesModal';
 import { MisaExportModal } from './components/MisaExportModal';
+import { AppearanceModal } from './components/AppearanceModal';
+import { UserGuideModal } from './components/UserGuideModal';
+import {
+  applyAppearanceToDocument,
+  DEFAULT_APPEARANCE,
+  loadAppearanceSettings,
+  saveAppearanceSettings,
+  type AppearanceSettings,
+} from './services/appearanceService';
+import defaultBrandIcon from './assets/images/brand_icon_accounting_1797246505817.jpg';
 
 type WorkspaceStage = 'UPLOAD' | 'MAP_COLUMNS' | 'RECONCILE';
 
@@ -85,9 +97,19 @@ export default function App() {
   const [backupOpen, setBackupOpen] = useState(false);
   const [rulesModalOpen, setRulesModalOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [appearance, setAppearance] = useState<AppearanceSettings>(() =>
+    loadAppearanceSettings()
+  );
   const [unsavedChanges, setUnsavedChanges] = useState<number>(() => getUnsavedBackupChanges());
   const [creatingSample, setCreatingSample] = useState(false);
   const [dbError, setDbError] = useState<string | null>(null);
+
+  useEffect(() => {
+    applyAppearanceToDocument(appearance, defaultBrandIcon);
+    saveAppearanceSettings(appearance);
+  }, [appearance]);
 
   const resetSessionState = useCallback(() => {
     setStage('UPLOAD');
@@ -459,17 +481,33 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+    <div className="min-h-screen flex flex-col app-canvas text-slate-900">
       {/* Top Navigation Header */}
       <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 lg:px-6 h-14 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-4 min-w-0">
-          <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
-            <div className="w-7 h-7 rounded-md bg-blue-700 text-white flex items-center justify-center font-bold text-xs">
-              NH
-            </div>
-            <span className="text-sm font-bold tracking-tight text-slate-900">
-              Sổ Ngân Hàng Pro
-            </span>
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
+            {appearance.logoStyle === 'LOGO_ONLY' && appearance.customLogoDataUrl ? (
+              <img
+                src={appearance.customLogoDataUrl}
+                alt={appearance.brandName || DEFAULT_APPEARANCE.brandName}
+                className="h-8 max-w-[160px] object-contain"
+              />
+            ) : (
+              <>
+                <img
+                  src={
+                    appearance.customLogoDataUrl ||
+                    appearance.customIconDataUrl ||
+                    defaultBrandIcon
+                  }
+                  alt={appearance.brandName || DEFAULT_APPEARANCE.brandName}
+                  className="w-8 h-8 rounded-lg object-cover border border-slate-200 shrink-0"
+                />
+                <span className="text-sm font-bold tracking-tight text-slate-900">
+                  {appearance.brandName || DEFAULT_APPEARANCE.brandName}
+                </span>
+              </>
+            )}
           </div>
 
           <span className="hidden sm:inline text-slate-300">/</span>
@@ -494,7 +532,7 @@ export default function App() {
               setManagerStartCreate(true);
               setManagerOpen(true);
             }}
-            className="hidden md:flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="hidden xl:flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
             Thêm công ty
@@ -516,10 +554,30 @@ export default function App() {
           <button
             type="button"
             onClick={() => setBackupOpen(true)}
-            className="flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="hidden md:flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             <HardDrive className="w-3.5 h-3.5 text-slate-500" />
             Sao lưu / Khôi phục
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAppearanceOpen(true)}
+            className="flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            title="Tùy chỉnh màu nền, phông chữ, cỡ chữ và logo thương hiệu riêng"
+          >
+            <Palette className="w-3.5 h-3.5 text-slate-500" />
+            <span className="hidden lg:inline">Giao diện</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setGuideOpen(true)}
+            className="flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            title="Xem & tải tài liệu hướng dẫn sử dụng"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-slate-500" />
+            <span className="hidden lg:inline">Hướng dẫn</span>
           </button>
         </div>
       </header>
@@ -733,6 +791,15 @@ export default function App() {
           }}
         />
       )}
+
+      <AppearanceModal
+        isOpen={appearanceOpen}
+        settings={appearance}
+        onChange={setAppearance}
+        onClose={() => setAppearanceOpen(false)}
+      />
+
+      <UserGuideModal isOpen={guideOpen} onClose={() => setGuideOpen(false)} />
     </div>
   );
 }

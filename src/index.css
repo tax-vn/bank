@@ -1,19 +1,36 @@
 @import "tailwindcss";
 
+:root {
+  --app-bg: #f8fafc;
+  --app-font: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --app-accent: #1d4ed8;
+  --app-accent-soft: #eff6ff;
+}
+
 @theme {
-  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: var(--app-font);
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 @layer base {
+  html {
+    background-color: var(--app-bg);
+  }
+
   body {
-    font-family: var(--font-sans);
+    font-family: var(--app-font);
+    background-color: var(--app-bg);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    transition: background-color 150ms ease;
   }
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+}
+
+.app-canvas {
+  background-color: var(--app-bg);
 }
 
 /* Custom subtle scrollbars for dense accounting tables */
@@ -23,7 +40,7 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: rgba(148, 163, 184, 0.14);
 }
 
 ::-webkit-scrollbar-thumb {
