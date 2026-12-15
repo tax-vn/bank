@@ -5,8 +5,6 @@ import {
   getDocFromServer,
   getFirestore,
   initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
   type Firestore,
 } from 'firebase/firestore';
 import appletFirebaseConfig from '../../../firebase-applet-config.json';
@@ -54,9 +52,21 @@ const envAppId = cleanEnv(import.meta.env.VITE_FIREBASE_APP_ID);
 const envDatabaseId = cleanEnv(import.meta.env.VITE_FIREBASE_DATABASE_ID);
 
 const hasEnvFirebase = Boolean(envApiKey && envProjectId);
+const appletProjectId = cleanEnv(appletFirebaseConfig?.projectId);
+const appletDatabaseId = cleanEnv(appletFirebaseConfig?.firestoreDatabaseId);
 const hasAppletFirebase = Boolean(
-  cleanEnv(appletFirebaseConfig?.apiKey) && cleanEnv(appletFirebaseConfig?.projectId)
+  cleanEnv(appletFirebaseConfig?.apiKey) && appletProjectId
 );
+
+function resolveEnvDatabaseId(): string | undefined {
+  if (envDatabaseId && envDatabaseId !== '(default)') {
+    return envDatabaseId;
+  }
+  if (envProjectId === appletProjectId && appletDatabaseId) {
+    return appletDatabaseId;
+  }
+  return undefined;
+}
 
 export const firebaseConfigSource: FirebaseConfigSource = hasEnvFirebase
   ? 'ENV'
@@ -74,7 +84,7 @@ export const resolvedFirebaseConfig: ResolvedFirebaseConfig | null = hasEnvFireb
       storageBucket: envStorageBucket || `${envProjectId}.firebasestorage.app`,
       messagingSenderId: envMessagingSenderId,
       appId: envAppId,
-      firestoreDatabaseId: envDatabaseId || undefined,
+      firestoreDatabaseId: resolveEnvDatabaseId(),
     }
   : hasAppletFirebase
   ? {
@@ -84,7 +94,7 @@ export const resolvedFirebaseConfig: ResolvedFirebaseConfig | null = hasEnvFireb
       storageBucket: appletFirebaseConfig.storageBucket,
       messagingSenderId: appletFirebaseConfig.messagingSenderId,
       appId: appletFirebaseConfig.appId,
-      firestoreDatabaseId: appletFirebaseConfig.firestoreDatabaseId || undefined,
+      firestoreDatabaseId: appletDatabaseId || undefined,
     }
   : null;
 
@@ -116,23 +126,18 @@ if (resolvedFirebaseConfig) {
 
   const dbId = resolvedFirebaseConfig.firestoreDatabaseId;
   try {
+    // Enable automatic long-polling fallback for corporate proxies/iframes and avoid
+    // multi-tab IndexedDB lease contention with Dexie in cross-origin preview frames.
     firestoreInstance = dbId
       ? initializeFirestore(
           appInstance,
-          {
-            localCache: persistentLocalCache({
-              tabManager: persistentMultipleTabManager(),
-            }),
-          },
+          { experimentalAutoDetectLongPolling: true },
           dbId
         )
       : initializeFirestore(appInstance, {
-          localCache: persistentLocalCache({
-            tabManager: persistentMultipleTabManager(),
-          }),
+          experimentalAutoDetectLongPolling: true,
         });
   } catch {
-    // Fallback if Firestore was already initialized or IndexedDB cache is unavailable
     firestoreInstance = dbId ? getFirestore(appInstance, dbId) : getFirestore(appInstance);
   }
 
@@ -174,14 +179,29 @@ export function requireAuth(): Auth {
   return auth;
 }
 
-// Validate connection to Firestore on startup (only when configured)
+// Validate connection to Firestore on startup (only when configured & browser is online)
 async function testConnection() {
   if (!firestoreDb) return;
-  try {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+  const probe = async () => {
     await getDocFromServer(doc(firestoreDb, 'test', 'connection'));
+  };
+
+  try {
+    await probe();
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      // Retry once after transport auto-detection settles
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      try {
+        await probe();
+      } catch (retryError) {
+        if (retryError instanceof Error && retryError.message.includes('the client is offline')) {
+          console.error('Please check your Firebase configuration.');
+        }
+      }
     }
   }
 }
