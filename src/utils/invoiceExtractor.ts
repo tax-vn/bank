@@ -560,3 +560,87 @@ export function extractStatementMetadata(
     installmentLabel,
   };
 }
+
+/**
+ * Trích xuất nhanh cụm tên đối tác / từ khóa chính từ một dòng sao kê khi bấm nút "Lọc nhanh theo dòng này".
+ * VD: "VINASTAR TT TIEN NUOC..." -> "VINASTAR", "NHAT TIEN - TT PHI..." -> "NHAT TIEN".
+ */
+export function extractQuickFilterKeyword(params: {
+  description: string;
+  counterpartyHint?: string;
+  counterpartyName?: string;
+  companyShortName?: string;
+  companyFullName?: string;
+}): string {
+  const { description, counterpartyHint, counterpartyName, companyShortName, companyFullName } =
+    params;
+
+  // 1. Ưu tiên counterpartyHint đã tách sẵn nếu hợp lệ
+  const existingHint = (counterpartyHint || '').trim();
+  if (
+    existingHint &&
+    validateKeywordRulePattern(existingHint, companyShortName, companyFullName).valid
+  ) {
+    return existingHint;
+  }
+
+  // 2. Chạy lại bộ trích xuất chuẩn (đã cắt đuôi mã GD & tên công ty mình)
+  const meta = extractStatementMetadata(description, companyShortName, companyFullName);
+  if (meta.counterpartyHint) {
+    return meta.counterpartyHint;
+  }
+
+  // 3. Lấy cụm đứng trước dấu ngăn cách (-, :, /, ,) hoặc trước động từ thanh toán (TT, CK, HD, PHI...)
+  const cleaned = meta.cleanedDescription;
+  if (cleaned) {
+    const beforeDelim = cleaned.split(/\s*[-–:;,/]\s*/)[0] || cleaned;
+    const beforeVerb = beforeDelim.replace(
+      /\b(?:PHI|TIEN|MUA|BAN|DICH\s+VU|CHI|THU|NOP|RUT|GUI|NHAN|CHO|DEN|TU)\b.*$/i,
+      ''
+    );
+    const leadingPhrase = cleanCounterpartyPhrase(beforeVerb || beforeDelim);
+    if (
+      leadingPhrase &&
+      validateKeywordRulePattern(leadingPhrase, companyShortName, companyFullName).valid
+    ) {
+      return leadingPhrase;
+    }
+
+    const fallbackBeforeTail = cleanCounterpartyPhrase(cleaned);
+    if (
+      fallbackBeforeTail &&
+      validateKeywordRulePattern(fallbackBeforeTail, companyShortName, companyFullName).valid
+    ) {
+      return fallbackBeforeTail;
+    }
+  }
+
+  // 4. Dự phòng theo tên đối ứng trên sao kê
+  const bankCounterparty = normalizeCompanyName(counterpartyName || '');
+  if (
+    bankCounterparty &&
+    validateKeywordRulePattern(bankCounterparty, companyShortName, companyFullName).valid
+  ) {
+    return bankCounterparty.slice(0, 32).trim();
+  }
+
+  // 5. Dự phòng cuối: lấy tối đa 3 từ sạch đầu tiên của diễn giải (bỏ mã GD, bỏ số thuần & tên công ty mình)
+  const rawTokens = cleaned
+    .replace(/[^A-Z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(
+      (t) =>
+        t.length >= 2 &&
+        !/^\d+$/.test(t) &&
+        !isBankTraceToken(t) &&
+        !LEADING_NOISE_WORDS.has(t) &&
+        !isOwnCompanyPhrase(t, companyShortName, companyFullName)
+    );
+
+  if (rawTokens.length > 0) {
+    return rawTokens.slice(0, 3).join(' ');
+  }
+
+  return stripBankTraceTail(description).slice(0, 24).trim();
+}
+

@@ -6,6 +6,7 @@ import {
   BookMarked,
   Check,
   Download,
+  Filter,
   GraduationCap,
   Plus,
   Search,
@@ -26,14 +27,17 @@ import type {
 } from '../types';
 import {
   formatCurrencyVN,
-  normalizeCompanyName,
   removeDiacritics,
 } from '../utils/normalizeVN';
 import {
   findSimilarRowsForPropagation,
   requiresPartnerCode,
 } from '../utils/reconciliationEngine';
-import { deriveSafeKeywordPattern } from '../utils/invoiceExtractor';
+import {
+  deriveSafeKeywordPattern,
+  extractQuickFilterKeyword,
+  validateKeywordRulePattern,
+} from '../utils/invoiceExtractor';
 import { ValidationBar } from './ValidationBar';
 import { PartnerSearchCombobox } from './PartnerSearchCombobox';
 
@@ -60,7 +64,7 @@ interface ReconciliationTableProps {
     rulePattern: string;
   }) => Promise<void>;
   onCreateNewPartnerForRow: (params: {
-    rowId: string;
+    rowId?: string;
     maDoiTuong: string;
     mst: string;
     tenDoiTuong: string;
@@ -76,6 +80,12 @@ interface ReconciliationTableProps {
     tkNoGoiY?: string;
     tkCoGoiY?: string;
   }) => Promise<void>;
+  onBulkAssignPartnerToRows: (params: {
+    rowIds: string[];
+    partner: Partner;
+    saveAsRule: boolean;
+    rulePattern: string;
+  }) => Promise<{ updatedCount: number; savedRule: boolean; ruleRejectedReason?: string }>;
   onBulkLearnRules: () => Promise<number>;
   onOpenRulesModal: () => void;
   onOpenExportModal: () => void;
@@ -100,6 +110,7 @@ export function ReconciliationTable({
   onAssignPartnerToRow,
   onCreateNewPartnerForRow,
   onApplyPartnerToSimilarRows,
+  onBulkAssignPartnerToRows,
   onBulkLearnRules,
   onOpenRulesModal,
   onOpenExportModal,
@@ -107,6 +118,12 @@ export function ReconciliationTable({
 }: ReconciliationTableProps) {
   const [activeTab, setActiveTab] = useState<FilterTab>('ALL');
   const [search, setSearch] = useState('');
+  const [descFilter, setDescFilter] = useState('');
+  const [bulkPartner, setBulkPartner] = useState<Partner | null>(null);
+  const [bulkSaveRule, setBulkSaveRule] = useState(true);
+  const [bulkComboboxOpen, setBulkComboboxOpen] = useState(false);
+  const [bulkAssigning, setBulkAssigning] = useState(false);
+  const [creatingForBulk, setCreatingForBulk] = useState(false);
   const [toast, setToast] = useState('');
   const [propagationOffer, setPropagationOffer] = useState<{
     hint: string;
@@ -191,6 +208,21 @@ export function ReconciliationTable({
     return { matched, needsReview, errors, nonInvoice, unmatched };
   }, [rows, missingSet]);
 
+  // Pre-normalize descriptions once per rows update for instantaneous keystroke filtering
+  const normalizedDescByRowId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of rows) {
+      map.set(r.id, removeDiacritics(r.description).toLowerCase());
+    }
+    return map;
+  }, [rows]);
+
+  const descFilterTokens = useMemo(() => {
+    const norm = removeDiacritics(descFilter).toLowerCase().trim();
+    if (!norm) return [];
+    return norm.split(/\s+/).filter(Boolean);
+  }, [descFilter]);
+
   const filteredRows = useMemo(() => {
     const q = removeDiacritics(search).toLowerCase().trim();
     return rows.filter((r) => {
@@ -214,6 +246,13 @@ export function ReconciliationTable({
         if (r.matchTier !== 'UNMATCHED') return false;
       }
 
+      if (descFilterTokens.length > 0) {
+        const descNorm = normalizedDescByRowId.get(r.id) ?? '';
+        for (const tok of descFilterTokens) {
+          if (!descNorm.includes(tok)) return false;
+        }
+      }
+
       if (!q) return true;
       const hay = removeDiacritics(
         `${r.transactionDate} ${r.refNo} ${r.description} ${r.maDoiTuong} ${r.tenDoiTuong} ${r.mstDoiTuong} ${r.counterpartyName} ${r.counterpartyAccount} ${r.tkNo} ${r.tkCo} ${r.matchedInvoices
@@ -222,7 +261,18 @@ export function ReconciliationTable({
       ).toLowerCase();
       return hay.includes(q);
     });
-  }, [rows, activeTab, search, missingSet]);
+  }, [rows, activeTab, search, descFilterTokens, normalizedDescByRowId, missingSet]);
+
+  const unassignedFilteredRows = useMemo(
+    () => filteredRows.filter((r) => !r.maDoiTuong.trim()),
+    [filteredRows]
+  );
+
+  const bulkRuleValidation = useMemo(() => {
+    const kw = descFilter.trim();
+    if (!kw) return { valid: true };
+    return validateKeywordRulePattern(kw, company.tenVietTat, company.tenCongTy);
+  }, [descFilter, company.tenVietTat, company.tenCongTy]);
 
   const filteredPickerPartners = useMemo(() => {
     const q = removeDiacritics(pickerSearch).toLowerCase().trim();
@@ -341,11 +391,74 @@ export function ReconciliationTable({
     setNewPhone('');
   };
 
+  const openBulkCreatePartnerModal = () => {
+    setOpenComboboxRowId(null);
+    setBulkComboboxOpen(false);
+    setEditingPartnerRow(null);
+    setCreatingForBulk(true);
+    setPickerTab('CREATE');
+    setModalErr('');
+    setSaveRuleChecked(false);
+
+    const firstRow = unassignedFilteredRows[0] || filteredRows[0];
+    const isCredit = firstRow ? firstRow.credit > 0 : true;
+    const prefix = isCredit ? 'KH' : 'NCC';
+    const nextNum = String(partners.length + newSessionPartners.length + 1).padStart(3, '0');
+    setNewCode(`${prefix}${nextNum}`);
+    setNewMst(firstRow?.mstDoiTuong || firstRow?.matchedInvoices[0]?.mst || '');
+    setNewName(firstRow?.tenDoiTuong || firstRow?.counterpartyName || descFilter.trim() || '');
+    setNewType(isCredit ? 'KH' : 'NCC');
+    setNewAddr('');
+    setNewPhone('');
+  };
+
+  const handleQuickFilterByRow = (row: ReconciledRow) => {
+    const kw = extractQuickFilterKeyword({
+      description: row.description,
+      counterpartyHint: row.counterpartyHint,
+      counterpartyName: row.counterpartyName,
+      companyShortName: company.tenVietTat,
+      companyFullName: company.tenCongTy,
+    });
+    if (kw) {
+      setDescFilter(kw);
+    }
+  };
+
+  const handleExecuteBulkAssign = async (mode: 'UNASSIGNED_ONLY' | 'OVERWRITE_ALL') => {
+    if (!bulkPartner) return;
+    const targetRows = mode === 'UNASSIGNED_ONLY' ? unassignedFilteredRows : filteredRows;
+    if (targetRows.length === 0) return;
+
+    setBulkAssigning(true);
+    try {
+      const kw = descFilter.trim();
+      const res = await onBulkAssignPartnerToRows({
+        rowIds: targetRows.map((r) => r.id),
+        partner: bulkPartner,
+        saveAsRule: bulkSaveRule,
+        rulePattern: kw,
+      });
+
+      const ruleSuffix = res.savedRule
+        ? ` và đã lưu quy tắc "${kw}" cho kỳ sau.`
+        : bulkSaveRule && res.ruleRejectedReason
+        ? ` (Chưa lưu quy tắc "${kw}": ${res.ruleRejectedReason})`
+        : '.';
+      setToast(
+        `Đã gán mã ${bulkPartner.maDoiTuong} (${bulkPartner.tenDoiTuong}) cho ${res.updatedCount} dòng${ruleSuffix}`
+      );
+      setTimeout(() => setToast(''), 5500);
+    } finally {
+      setBulkAssigning(false);
+    }
+  };
+
   const handleBulkLearn = async () => {
     const count = await onBulkLearnRules();
     setToast(
       count > 0
-        ? `Đã học và lưu ${count} quy tắc ánh xạ mới vào IndexedDB cho ${company.tenVietTat}.`
+        ? `Đã học và lưu ${count} quy tắc ánh xạ mới cho ${company.tenVietTat}.`
         : 'Không có thêm quy tắc mới nào từ các dòng khớp chuẩn Ưu tiên 1.'
     );
     setTimeout(() => setToast(''), 4500);
@@ -353,7 +466,7 @@ export function ReconciliationTable({
 
   const handleCreatePartnerSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingPartnerRow) return;
+    if (!editingPartnerRow && !creatingForBulk) return;
     setModalErr('');
     if (!newCode.trim() || !newName.trim()) {
       setModalErr('Vui lòng nhập Mã đối tượng và Tên đối tượng.');
@@ -361,21 +474,31 @@ export function ReconciliationTable({
     }
     try {
       const targetRow = editingPartnerRow;
+      const isBulkMode = creatingForBulk && !targetRow;
       const created = await onCreateNewPartnerForRow({
-        rowId: targetRow.id,
+        rowId: targetRow?.id,
         maDoiTuong: newCode.trim().toUpperCase(),
         mst: newMst.trim(),
         tenDoiTuong: newName.trim(),
         loai: newType,
         diaChi: newAddr.trim(),
         dienThoai: newPhone.trim(),
-        saveAsRule: saveRuleChecked,
+        saveAsRule: isBulkMode ? false : saveRuleChecked,
       });
       setEditingPartnerRow(null);
+      setCreatingForBulk(false);
       if (created) {
-        checkAndOfferPropagation(targetRow, created);
+        if (isBulkMode) {
+          setBulkPartner(created);
+        } else if (targetRow) {
+          checkAndOfferPropagation(targetRow, created);
+        }
       }
-      setToast(`Đã tạo nhanh đối tượng ${newCode.trim().toUpperCase()} và lưu vào IndexedDB.`);
+      setToast(
+        isBulkMode
+          ? `Đã tạo đối tượng ${newCode.trim().toUpperCase()} và chọn sẵn trên thanh gán hàng loạt.`
+          : `Đã tạo nhanh đối tượng ${newCode.trim().toUpperCase()} và lưu vào danh mục.`
+      );
       setTimeout(() => setToast(''), 4000);
     } catch (err) {
       setModalErr(err instanceof Error ? err.message : 'Lỗi khi tạo đối tượng mới.');
@@ -602,31 +725,170 @@ export function ReconciliationTable({
         </div>
       </div>
 
+      {/* Bulk Assign Bar — Shown when description column filter is active with >= 1 matching row */}
+      {descFilter.trim().length > 0 && filteredRows.length > 0 && (
+        <div className="bg-blue-50/90 border border-blue-200 rounded-xl px-4 py-3 space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-blue-950">
+              <Filter className="w-4 h-4 text-blue-700 shrink-0" />
+              <span>
+                Đang lọc{' '}
+                <strong className="font-mono tabular-nums">{filteredRows.length}</strong> dòng với
+                từ khóa{' '}
+                <span className="font-mono font-semibold text-blue-800 bg-white/80 px-1.5 py-0.5 rounded border border-blue-200">
+                  &ldquo;{descFilter.trim()}&rdquo;
+                </span>{' '}
+                (có{' '}
+                <strong
+                  className={`font-mono tabular-nums ${
+                    unassignedFilteredRows.length > 0 ? 'text-red-700' : 'text-emerald-700'
+                  }`}
+                >
+                  {unassignedFilteredRows.length}
+                </strong>{' '}
+                dòng chưa có mã)
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDescFilter('')}
+              className="inline-flex items-center gap-1 h-7 px-2.5 text-[11px] font-medium text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-md whitespace-nowrap shrink-0"
+            >
+              <X className="w-3 h-3" />
+              Xóa bộ lọc
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="min-w-[260px] flex-1 max-w-md">
+              <PartnerSearchCombobox
+                partners={partners}
+                selectedCode={bulkPartner?.maDoiTuong || ''}
+                selectedName={bulkPartner?.tenDoiTuong || ''}
+                selectedMst={bulkPartner?.mst || ''}
+                variant={bulkPartner ? 'default' : 'empty'}
+                placeholder="Tìm & chọn mã đối tượng..."
+                open={bulkComboboxOpen}
+                onOpenChange={setBulkComboboxOpen}
+                initialSearchHint={descFilter.trim()}
+                showSaveRuleToggle={false}
+                onSelectPartner={(chosen) => setBulkPartner(chosen)}
+                onCreateNewPartner={openBulkCreatePartnerModal}
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={openBulkCreatePartnerModal}
+              className="inline-flex items-center gap-1 h-9 px-3 text-xs font-semibold text-blue-800 bg-white border border-blue-200 hover:bg-blue-100/60 rounded-lg whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Tạo mới
+            </button>
+
+            <button
+              type="button"
+              disabled={!bulkPartner || unassignedFilteredRows.length === 0 || bulkAssigning}
+              onClick={() => void handleExecuteBulkAssign('UNASSIGNED_ONLY')}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:bg-slate-300 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <Check className="w-3.5 h-3.5" />
+              Gán cho các dòng chưa có mã ({unassignedFilteredRows.length} dòng)
+            </button>
+
+            <button
+              type="button"
+              disabled={!bulkPartner || filteredRows.length === 0 || bulkAssigning}
+              onClick={() => void handleExecuteBulkAssign('OVERWRITE_ALL')}
+              className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-semibold text-blue-900 bg-white hover:bg-blue-100/70 border border-blue-300 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              Gán đè tất cả ({filteredRows.length} dòng)
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5">
+            <label className="inline-flex items-center gap-2 text-blue-950 font-medium cursor-pointer">
+              <input
+                type="checkbox"
+                checked={bulkSaveRule}
+                onChange={(e) => setBulkSaveRule(e.target.checked)}
+                className="rounded border-blue-300 text-blue-700 focus:ring-blue-600"
+              />
+              <span>
+                Lưu từ khóa{' '}
+                <span className="font-mono font-semibold text-blue-800">
+                  &ldquo;{descFilter.trim()}&rdquo;
+                </span>{' '}
+                làm quy tắc tự học cho kỳ sau
+              </span>
+            </label>
+            {bulkSaveRule && !bulkRuleValidation.valid && (
+              <span className="inline-flex items-center gap-1 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
+                {bulkRuleValidation.reason} (sẽ chỉ gán dòng, không lưu quy tắc)
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* High-Density Accounting Grid */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="overflow-x-auto max-h-[60vh]">
           <table className="w-full text-left border-collapse text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 z-10 text-slate-600">
               <tr>
-                <th className="py-2.5 px-2.5 font-semibold w-10 text-center">#</th>
-                <th className="py-2.5 px-2.5 font-semibold whitespace-nowrap">Ngày GD</th>
-                <th className="py-2.5 px-2.5 font-semibold min-w-[260px]">
-                  Diễn giải (Sửa trực tiếp)
+                <th className="py-2.5 px-2.5 font-semibold w-10 text-center align-top">#</th>
+                <th className="py-2.5 px-2.5 font-semibold whitespace-nowrap align-top">Ngày GD</th>
+                <th className="py-2 px-2.5 font-semibold min-w-[280px] align-top">
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Diễn giải (Sửa trực tiếp)</span>
+                    {descFilter.trim() && (
+                      <span className="text-[10px] font-mono font-semibold text-blue-700 bg-blue-100/80 px-1.5 py-0.5 rounded">
+                        {filteredRows.length} dòng
+                      </span>
+                    )}
+                  </div>
+                  <div className="relative mt-1.5 font-normal">
+                    <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={descFilter}
+                      onChange={(e) => setDescFilter(e.target.value)}
+                      placeholder="Lọc ký tự diễn giải..."
+                      className={`w-full h-7 pl-6 pr-6 text-[11px] rounded-md border focus:outline-none focus:border-blue-600 transition-colors ${
+                        descFilter.trim()
+                          ? 'border-blue-500 bg-blue-50/50 text-slate-900 font-medium'
+                          : 'border-slate-200 bg-white text-slate-800'
+                      }`}
+                    />
+                    {descFilter && (
+                      <button
+                        type="button"
+                        onClick={() => setDescFilter('')}
+                        title="Xóa bộ lọc diễn giải"
+                        aria-label="Xóa bộ lọc diễn giải"
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 rounded"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
                 </th>
-                <th className="py-2.5 px-2.5 font-semibold text-right whitespace-nowrap">
+                <th className="py-2.5 px-2.5 font-semibold text-right whitespace-nowrap align-top">
                   PS Nợ (Chi)
                 </th>
-                <th className="py-2.5 px-2.5 font-semibold text-right whitespace-nowrap">
+                <th className="py-2.5 px-2.5 font-semibold text-right whitespace-nowrap align-top">
                   PS Có (Thu)
                 </th>
-                <th className="py-2.5 px-2.5 font-semibold min-w-[190px]">
+                <th className="py-2.5 px-2.5 font-semibold min-w-[190px] align-top">
                   Đối chiếu Hóa đơn
                 </th>
-                <th className="py-2.5 px-2.5 font-semibold min-w-[280px] max-w-[360px]">
+                <th className="py-2.5 px-2.5 font-semibold min-w-[280px] max-w-[360px] align-top">
                   Mã &amp; Tên Đối tượng
                 </th>
-                <th className="py-2.5 px-2.5 font-semibold w-20 text-center">TK Nợ</th>
-                <th className="py-2.5 px-2.5 font-semibold w-20 text-center">TK Có</th>
+                <th className="py-2.5 px-2.5 font-semibold w-20 text-center align-top">TK Nợ</th>
+                <th className="py-2.5 px-2.5 font-semibold w-20 text-center align-top">TK Có</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -644,7 +906,7 @@ export function ReconciliationTable({
                   return (
                     <tr
                       key={row.id}
-                      className={`align-top transition-colors ${
+                      className={`group align-top transition-colors ${
                         isMissingPartner
                           ? 'bg-red-50/40 hover:bg-red-50/70'
                           : row.taxRiskWarning
@@ -662,12 +924,23 @@ export function ReconciliationTable({
                         )}
                       </td>
                       <td className="py-2 px-2.5">
-                        <input
-                          type="text"
-                          value={row.description}
-                          onChange={(e) => onUpdateRow(row.id, { description: e.target.value })}
-                          className="w-full px-1.5 py-1 text-xs text-slate-800 bg-transparent hover:bg-white focus:bg-white border border-transparent hover:border-slate-200 focus:border-blue-600 rounded focus:outline-none"
-                        />
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="text"
+                            value={row.description}
+                            onChange={(e) => onUpdateRow(row.id, { description: e.target.value })}
+                            className="flex-1 min-w-0 px-1.5 py-1 text-xs text-slate-800 bg-transparent hover:bg-white focus:bg-white border border-transparent hover:border-slate-200 focus:border-blue-600 rounded focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleQuickFilterByRow(row)}
+                            title="Lọc nhanh theo đối tác / từ khóa của dòng này"
+                            aria-label="Lọc nhanh theo dòng này"
+                            className="p-1 rounded text-slate-400 hover:text-blue-700 hover:bg-blue-50 opacity-25 group-hover:opacity-100 focus:opacity-100 transition-opacity shrink-0"
+                          >
+                            <Filter className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                         {(row.counterpartyName || row.counterpartyAccount || row.counterpartyHint) && (
                           <div className="text-[11px] text-slate-500 px-1.5 mt-0.5 truncate max-w-md">
                             {row.counterpartyName || row.counterpartyAccount ? (
@@ -1011,52 +1284,61 @@ export function ReconciliationTable({
       </div>
 
       {/* Inline Partner Picker / Quick Create Modal */}
-      {editingPartnerRow && (
+      {(editingPartnerRow || creatingForBulk) && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-xl shadow-xl w-full max-w-xl overflow-hidden">
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200">
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">
-                  Ánh xạ Mã Đối tượng — Dòng #{editingPartnerRow.rowIndex}
+                  {editingPartnerRow
+                    ? `Ánh xạ Mã Đối tượng — Dòng #${editingPartnerRow.rowIndex}`
+                    : 'Tạo nhanh Đối tượng mới — Thanh gán hàng loạt'}
                 </h3>
                 <p className="text-[11px] text-slate-500 truncate max-w-md mt-0.5">
-                  {editingPartnerRow.description}
+                  {editingPartnerRow
+                    ? editingPartnerRow.description
+                    : `Đang lọc từ khóa "${descFilter.trim()}" (${filteredRows.length} dòng)`}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setEditingPartnerRow(null)}
+                onClick={() => {
+                  setEditingPartnerRow(null);
+                  setCreatingForBulk(false);
+                }}
                 className="p-1 text-slate-400 hover:text-slate-700 rounded"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="px-5 pt-3 border-b border-slate-200 flex gap-2 bg-slate-50">
-              <button
-                type="button"
-                onClick={() => setPickerTab('SELECT')}
-                className={`px-3 py-1.5 text-xs font-medium border-b-2 transition-colors ${
-                  pickerTab === 'SELECT'
-                    ? 'border-blue-700 text-blue-800 bg-white rounded-t'
-                    : 'border-transparent text-slate-600'
-                }`}
-              >
-                Chọn từ danh mục ({partners.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setPickerTab('CREATE')}
-                className={`flex items-center gap-1 px-3 py-1.5 text-xs font-medium border-b-2 transition-colors ${
-                  pickerTab === 'CREATE'
-                    ? 'border-blue-700 text-blue-800 bg-white rounded-t'
-                    : 'border-transparent text-slate-600'
-                }`}
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Tạo nhanh đối tượng mới
-              </button>
-            </div>
+            {editingPartnerRow && (
+              <div className="px-5 pt-3 border-b border-slate-200 flex gap-2 bg-slate-50">
+                <button
+                  type="button"
+                  onClick={() => setPickerTab('SELECT')}
+                  className={`px-3 py-1.5 text-xs font-medium border-b-2 transition-colors ${
+                    pickerTab === 'SELECT'
+                      ? 'border-blue-700 text-blue-800 bg-white rounded-t'
+                      : 'border-transparent text-slate-600'
+                  }`}
+                >
+                  Chọn từ danh mục ({partners.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPickerTab('CREATE')}
+                  className={`flex items-center gap-1 px-3 py-1.5 text-xs font-medium border-b-2 transition-colors ${
+                    pickerTab === 'CREATE'
+                      ? 'border-blue-700 text-blue-800 bg-white rounded-t'
+                      : 'border-transparent text-slate-600'
+                  }`}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Tạo nhanh đối tượng mới
+                </button>
+              </div>
+            )}
 
             <div className="p-5 space-y-4">
               {modalErr && (
@@ -1065,7 +1347,7 @@ export function ReconciliationTable({
                 </div>
               )}
 
-              {pickerTab === 'SELECT' ? (
+              {editingPartnerRow && pickerTab === 'SELECT' ? (
                 <>
                   {/* Rule save option */}
                   <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2 text-xs">
@@ -1221,19 +1503,24 @@ export function ReconciliationTable({
                       className="w-full h-8 px-2.5 border border-slate-200 rounded"
                     />
                   </div>
-                  <label className="flex items-center gap-2 text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={saveRuleChecked}
-                      onChange={(e) => setSaveRuleChecked(e.target.checked)}
-                      className="rounded border-slate-300 text-blue-700"
-                    />
-                    Đồng thời lưu quy tắc ánh xạ cho đối tượng mới này
-                  </label>
+                  {editingPartnerRow && (
+                    <label className="flex items-center gap-2 text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={saveRuleChecked}
+                        onChange={(e) => setSaveRuleChecked(e.target.checked)}
+                        className="rounded border-slate-300 text-blue-700"
+                      />
+                      Đồng thời lưu quy tắc ánh xạ cho đối tượng mới này
+                    </label>
+                  )}
                   <div className="flex justify-end gap-2 pt-2">
                     <button
                       type="button"
-                      onClick={() => setEditingPartnerRow(null)}
+                      onClick={() => {
+                        setEditingPartnerRow(null);
+                        setCreatingForBulk(false);
+                      }}
                       className="h-8 px-3.5 text-slate-700 border border-slate-200 rounded"
                     >
                       Hủy
@@ -1242,7 +1529,7 @@ export function ReconciliationTable({
                       type="submit"
                       className="h-8 px-4 font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded"
                     >
-                      Tạo &amp; Gán vào dòng
+                      {editingPartnerRow ? 'Tạo & Gán vào dòng' : 'Tạo & Chọn đối tượng'}
                     </button>
                   </div>
                 </form>

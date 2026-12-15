@@ -567,7 +567,7 @@ export default function App() {
   };
 
   const handleCreateNewPartnerForRow = async (params: {
-    rowId: string;
+    rowId?: string;
     maDoiTuong: string;
     mst: string;
     tenDoiTuong: string;
@@ -600,30 +600,34 @@ export default function App() {
         : [...prev, created];
     });
 
-    const targetRow = reconciledRows.find((r) => r.id === params.rowId);
+    const targetRow = params.rowId
+      ? reconciledRows.find((r) => r.id === params.rowId)
+      : undefined;
 
-    setReconciledRows((prev) =>
-      prev.map((r) => {
-        const sameRow = r.id === params.rowId;
-        const sameUnmappedMst =
-          !r.maDoiTuong &&
-          Boolean(created.mst) &&
-          (r.mstDoiTuong === created.mst || r.matchedInvoices[0]?.mst === created.mst);
+    if (params.rowId || created.mst) {
+      setReconciledRows((prev) =>
+        prev.map((r) => {
+          const sameRow = Boolean(params.rowId) && r.id === params.rowId;
+          const sameUnmappedMst =
+            !r.maDoiTuong &&
+            Boolean(created.mst) &&
+            (r.mstDoiTuong === created.mst || r.matchedInvoices[0]?.mst === created.mst);
 
-        if (sameRow || sameUnmappedMst) {
-          return {
-            ...r,
-            maDoiTuong: created.maDoiTuong,
-            tenDoiTuong: created.tenDoiTuong,
-            mstDoiTuong: created.mst || r.mstDoiTuong,
-            diaChiDoiTuong: created.diaChi,
-            partnerSource: sameRow ? 'MANUAL' : 'MST_INVOICE',
-            needsPartnerReview: false,
-          };
-        }
-        return r;
-      })
-    );
+          if (sameRow || sameUnmappedMst) {
+            return {
+              ...r,
+              maDoiTuong: created.maDoiTuong,
+              tenDoiTuong: created.tenDoiTuong,
+              mstDoiTuong: created.mst || r.mstDoiTuong,
+              diaChiDoiTuong: created.diaChi,
+              partnerSource: sameRow ? 'MANUAL' : 'MST_INVOICE',
+              needsPartnerReview: false,
+            };
+          }
+          return r;
+        })
+      );
+    }
 
     if (params.saveAsRule && targetRow) {
       const stk = targetRow.counterpartyAccount.trim();
@@ -705,6 +709,63 @@ export default function App() {
       const updatedRules = await repos.ruleRepo.listByCompany(activeCompany.id);
       setRules(updatedRules);
     }
+  };
+
+  const handleBulkAssignPartnerToRows = async (params: {
+    rowIds: string[];
+    partner: Partner;
+    saveAsRule: boolean;
+    rulePattern: string;
+  }): Promise<{ updatedCount: number; savedRule: boolean; ruleRejectedReason?: string }> => {
+    if (!activeCompany || params.rowIds.length === 0) {
+      return { updatedCount: 0, savedRule: false };
+    }
+    const idSet = new Set(params.rowIds);
+
+    setReconciledRows((prev) =>
+      prev.map((r) =>
+        idSet.has(r.id)
+          ? {
+              ...r,
+              maDoiTuong: params.partner.maDoiTuong,
+              tenDoiTuong: params.partner.tenDoiTuong,
+              mstDoiTuong: params.partner.mst || r.mstDoiTuong,
+              diaChiDoiTuong: params.partner.diaChi,
+              partnerSource: 'MANUAL',
+              needsPartnerReview: false,
+            }
+          : r
+      )
+    );
+
+    let savedRule = false;
+    let ruleRejectedReason: string | undefined;
+    const cleanPattern = params.rulePattern.trim();
+    if (params.saveAsRule && cleanPattern) {
+      const check = validateKeywordRulePattern(
+        cleanPattern,
+        activeCompany.tenVietTat,
+        activeCompany.tenCongTy
+      );
+      if (check.valid) {
+        const sampleRow = reconciledRows.find((r) => idSet.has(r.id));
+        await repos.ruleRepo.upsertRule({
+          companyId: activeCompany.id,
+          pattern: cleanPattern,
+          matchType: 'KEYWORD',
+          maDoiTuong: params.partner.maDoiTuong,
+          tkNoGoiY: sampleRow?.tkNo,
+          tkCoGoiY: sampleRow?.tkCo,
+        });
+        const updatedRules = await repos.ruleRepo.listByCompany(activeCompany.id);
+        setRules(updatedRules);
+        savedRule = true;
+      } else {
+        ruleRejectedReason = check.reason;
+      }
+    }
+
+    return { updatedCount: params.rowIds.length, savedRule, ruleRejectedReason };
   };
 
   const handleBulkLearnRules = async (): Promise<number> => {
@@ -1091,6 +1152,7 @@ export default function App() {
             onAssignPartnerToRow={handleAssignPartnerToRow}
             onCreateNewPartnerForRow={handleCreateNewPartnerForRow}
             onApplyPartnerToSimilarRows={handleApplyPartnerToSimilarRows}
+            onBulkAssignPartnerToRows={handleBulkAssignPartnerToRows}
             onBulkLearnRules={handleBulkLearnRules}
             onOpenRulesModal={() => setRulesModalOpen(true)}
             onOpenExportModal={() => setExportModalOpen(true)}
