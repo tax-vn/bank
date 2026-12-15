@@ -23,6 +23,19 @@ export interface Company {
   updatedAt: string;
 }
 
+export type StorageMode = 'LOCAL' | 'CLOUD';
+export type AllowedUserRole = 'admin' | 'member';
+
+export interface AllowedUser {
+  email: string;
+  displayName: string;
+  role: AllowedUserRole;
+  active: boolean;
+  addedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface BankAccount {
   id: string;
   companyId: string;
@@ -34,6 +47,8 @@ export interface BankAccount {
   soTiepTheoBaoCo: number;
   tienToBaoNo: string;
   soTiepTheoBaoNo: number;
+  soTiepTheoPhieuThu?: number;
+  soTiepTheoPhieuChi?: number;
   phuongThucThanhToanMacDinh: string;
   columnMappingConfig?: ColumnMappingConfig;
   createdAt: string;
@@ -198,7 +213,7 @@ export interface ValidationSummary {
 export interface BackupPayload {
   version: number;
   exportedAt: string;
-  scope: 'ALL' | 'SINGLE_COMPANY';
+  scope: 'ALL' | 'SINGLE_COMPANY' | 'SELECTED_COMPANIES';
   companies: Company[];
   bankAccounts: BankAccount[];
   partners: Partner[];

@@ -7,7 +7,7 @@ import type {
   Partner,
   RuleMatchType,
 } from '../types';
-import { ruleRepo } from '../services/storage/ruleRepo';
+import { useStorage } from '../contexts/StorageContext';
 import { removeDiacritics } from '../utils/normalizeVN';
 import { DEFAULT_KEYWORD_CONFIGS } from '../utils/reconciliationEngine';
 
@@ -32,6 +32,9 @@ export function MappingRulesModal({
   onClose,
   onRulesChanged,
 }: MappingRulesModalProps) {
+  const {
+    repos: { ruleRepo },
+  } = useStorage();
   const [activeTab, setActiveTab] = useState<'PARTNER_RULES' | 'TIER1_RULES'>('PARTNER_RULES');
   const [query, setQuery] = useState('');
   const [pattern, setPattern] = useState('');
@@ -85,7 +88,7 @@ export function MappingRulesModal({
   };
 
   const handleDelete = async (id: string) => {
-    await ruleRepo.deleteById(id);
+    await ruleRepo.deleteById(id, company.id);
     await onRulesChanged();
   };
 

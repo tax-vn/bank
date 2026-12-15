@@ -1,5 +1,14 @@
 import { useEffect, useState } from 'react';
-import { AlertOctagon, CheckCircle2, Download, FileSpreadsheet, Save, X } from 'lucide-react';
+import {
+  AlertOctagon,
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  FolderOpen,
+  Save,
+  X,
+} from 'lucide-react';
 import type {
   AccountingSoftwareTarget,
   BankAccount,
@@ -10,8 +19,13 @@ import type {
   ValidationSummary,
 } from '../types';
 import { exportAccountingWorkbooks, type MisaExportResult } from '../utils/misaExportService';
-import { bankAccountRepo } from '../services/storage/bankAccountRepo';
-import { logRepo } from '../services/storage/logRepo';
+import { useStorage } from '../contexts/StorageContext';
+import {
+  DriveAuthError,
+  ensureAppDriveFolder,
+  findDriveFileByName,
+  uploadBlobToDrive,
+} from '../services/googleDrive/driveService';
 
 interface MisaExportModalProps {
   isOpen: boolean;
@@ -21,6 +35,8 @@ interface MisaExportModalProps {
   newSessionPartners: Partner[];
   validation: ValidationSummary;
   autoMatchRate: number;
+  hasDriveToken?: boolean;
+  onRequireDriveReAuth?: () => Promise<boolean>;
   onClose: () => void;
   onAfterCounterUpdated: () => Promise<void>;
 }
@@ -59,9 +75,16 @@ export function MisaExportModal({
   newSessionPartners,
   validation,
   autoMatchRate,
+  hasDriveToken = false,
+  onRequireDriveReAuth,
   onClose,
   onAfterCounterUpdated,
 }: MisaExportModalProps) {
+  const {
+    storageMode,
+    workspaceName,
+    repos: { bankAccountRepo, logRepo },
+  } = useStorage();
   const defaultPeriod = () => {
     const firstDate = rows.find((r) => r.transactionDate)?.transactionDate;
     if (firstDate && firstDate.includes('/')) {
@@ -93,6 +116,15 @@ export function MisaExportModal({
   const [overrideErrors, setOverrideErrors] = useState(false);
   const [exportResult, setExportResult] = useState<MisaExportResult | null>(null);
   const [savedLog, setSavedLog] = useState(false);
+  const [driveUploading, setDriveUploading] = useState(false);
+  const [driveMessage, setDriveMessage] = useState('');
+  const [driveError, setDriveError] = useState('');
+  const [pendingOverwrite, setPendingOverwrite] = useState<{
+    folderId: string;
+    folderName: string;
+    files: { fileName: string; blob: Blob; existingId?: string }[];
+    overwriteNames: string[];
+  } | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -116,6 +148,9 @@ export function MisaExportModal({
     setOverrideErrors(false);
     setExportResult(null);
     setSavedLog(false);
+    setDriveMessage('');
+    setDriveError('');
+    setPendingOverwrite(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, bankAccount]);
 
@@ -137,6 +172,8 @@ export function MisaExportModal({
 
   const handleExport = () => {
     if (!canExport) return;
+    setDriveMessage('');
+    setDriveError('');
     const res = exportAccountingWorkbooks({
       company,
       rows,
@@ -147,12 +184,106 @@ export function MisaExportModal({
     setExportResult(res);
   };
 
+  const executeDriveUploads = async (
+    folderId: string,
+    folderName: string,
+    files: { fileName: string; blob: Blob; existingId?: string }[]
+  ) => {
+    setDriveUploading(true);
+    setDriveError('');
+    setDriveMessage('');
+    try {
+      const uploadedNames: string[] = [];
+      for (const f of files) {
+        const saved = await uploadBlobToDrive({
+          fileName: f.fileName,
+          blob: f.blob,
+          mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          folderId,
+          overwriteFileId: f.existingId,
+        });
+        uploadedNames.push(saved.name);
+      }
+      setDriveMessage(
+        `Đã lưu ${uploadedNames.length} tệp Excel lên thư mục "${folderName}" trên Google Drive: ${uploadedNames.join(', ')}`
+      );
+    } catch (err) {
+      setDriveError(
+        err instanceof Error ? err.message : 'Không thể lưu file Excel lên Google Drive.'
+      );
+    } finally {
+      setDriveUploading(false);
+    }
+  };
+
+  const handleExportToGoogleDrive = async () => {
+    if (!canExport) return;
+    setDriveError('');
+    setDriveMessage('');
+    if (!hasDriveToken && onRequireDriveReAuth) {
+      const ok = await onRequireDriveReAuth();
+      if (!ok) return;
+    }
+
+    setDriveUploading(true);
+    try {
+      const res = exportAccountingWorkbooks({
+        company,
+        rows,
+        newSessionPartners,
+        config,
+        validation,
+        skipBrowserDownload: true,
+      });
+      setExportResult(res);
+
+      const folder = await ensureAppDriveFolder('SoNganHangPro_Exports');
+      const inspected: { fileName: string; blob: Blob; existingId?: string }[] = [];
+      const overwriteNames: string[] = [];
+
+      for (const f of res.generatedFiles) {
+        const existing = await findDriveFileByName(f.fileName, folder.id);
+        if (existing) {
+          overwriteNames.push(f.fileName);
+        }
+        inspected.push({
+          fileName: f.fileName,
+          blob: f.blob,
+          existingId: existing?.id,
+        });
+      }
+
+      if (overwriteNames.length > 0) {
+        setDriveUploading(false);
+        setPendingOverwrite({
+          folderId: folder.id,
+          folderName: folder.name,
+          files: inspected,
+          overwriteNames,
+        });
+        return;
+      }
+
+      await executeDriveUploads(folder.id, folder.name, inspected);
+    } catch (err) {
+      if (err instanceof DriveAuthError && onRequireDriveReAuth) {
+        setDriveError('Phiên Google Drive đã hết hạn. Vui lòng đăng nhập lại bằng Google.');
+      } else {
+        setDriveError(
+          err instanceof Error ? err.message : 'Không thể tải file Excel lên Google Drive.'
+        );
+      }
+      setDriveUploading(false);
+    }
+  };
+
   const handleSaveNextCountersAndLog = async () => {
     if (!exportResult) return;
     await bankAccountRepo.updateVoucherCounters(
       bankAccount.id,
       exportResult.nextBaoCoNumber,
-      exportResult.nextBaoNoNumber
+      exportResult.nextBaoNoNumber,
+      company.id
     );
     await logRepo.addLog({
       companyId: company.id,
@@ -558,7 +689,8 @@ export function MisaExportModal({
               </div>
               {savedLog ? (
                 <div className="text-emerald-800 font-medium">
-                  Đã cập nhật số chứng từ tiếp theo và lưu nhật ký kỳ {config.kyDoiChieu} vào IndexedDB.
+                  Đã cập nhật số chứng từ tiếp theo và lưu nhật ký kỳ {config.kyDoiChieu} vào{' '}
+                  {storageMode === 'CLOUD' ? workspaceName : 'IndexedDB cục bộ'}.
                 </div>
               ) : (
                 <button
@@ -572,10 +704,22 @@ export function MisaExportModal({
               )}
             </div>
           )}
+          {driveError && (
+            <div className="flex items-start gap-2 px-3.5 py-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{driveError}</span>
+            </div>
+          )}
+          {driveMessage && (
+            <div className="flex items-start gap-2 px-3.5 py-2.5 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg">
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{driveMessage}</span>
+            </div>
+          )}
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2.5">
+        <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-end gap-2.5">
           <button
             type="button"
             onClick={onClose}
@@ -585,15 +729,65 @@ export function MisaExportModal({
           </button>
           <button
             type="button"
+            disabled={!canExport || driveUploading}
+            onClick={() => void handleExportToGoogleDrive()}
+            className="flex items-center gap-1.5 h-9 px-4 text-xs font-semibold text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition-colors"
+          >
+            <FolderOpen className="w-4 h-4" />
+            {driveUploading ? 'Đang tải lên Drive...' : 'Lưu lên Google Drive'}
+          </button>
+          <button
+            type="button"
             disabled={!canExport}
             onClick={handleExport}
             className="flex items-center gap-2 h-9 px-5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 disabled:cursor-not-allowed rounded-lg transition-colors"
           >
             <Download className="w-4 h-4" />
-            Xuất file Excel {activeSoftware.shortName}
+            Tải Excel {activeSoftware.shortName}
           </button>
         </div>
       </div>
+
+      {/* Mandatory Confirmation Overlay when Overwriting Existing File(s) on Google Drive */}
+      {pendingOverwrite && (
+        <div className="fixed inset-0 z-[60] bg-slate-900/60 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl shadow-2xl max-w-md w-full p-5 space-y-4">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Xác nhận ghi đè tệp trên Google Drive
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Các tệp sau đã tồn tại trong thư mục &ldquo;{pendingOverwrite.folderName}&rdquo; trên Google Drive:{' '}
+                  <strong className="font-mono">{pendingOverwrite.overwriteNames.join(', ')}</strong>.
+                  Bạn có chắc chắn muốn ghi đè bằng bản xuất mới này không?
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingOverwrite(null)}
+                className="h-8 px-3.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = pendingOverwrite;
+                  setPendingOverwrite(null);
+                  void executeDriveUploads(target.folderId, target.folderName, target.files);
+                }}
+                className="h-8 px-4 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+              >
+                Xác nhận ghi đè
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

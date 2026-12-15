@@ -18,10 +18,7 @@ import type {
   PartnerType,
   ReconciliationLog,
 } from '../types';
-import { companyRepo } from '../services/storage/companyRepo';
-import { bankAccountRepo } from '../services/storage/bankAccountRepo';
-import { partnerRepo } from '../services/storage/partnerRepo';
-import { logRepo } from '../services/storage/logRepo';
+import { useStorage } from '../contexts/StorageContext';
 import { parsePartnerListFromRows, readExcelOrCsvFile } from '../utils/excelParsers';
 import { formatCurrencyVN, removeDiacritics } from '../utils/normalizeVN';
 
@@ -46,6 +43,12 @@ export function CompanyManagerModal({
   onClose,
   onDataChanged,
 }: CompanyManagerModalProps) {
+  const {
+    storageMode,
+    workspaceName,
+    repos: { companyRepo, bankAccountRepo, partnerRepo, logRepo },
+  } = useStorage();
+  const isCloud = storageMode === 'CLOUD';
   const [tab, setTab] = useState<ManagerTab>(initialTab);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -101,7 +104,8 @@ export function CompanyManagerModal({
   useEffect(() => {
     if (!isOpen || !activeCompany) return;
     void refreshActiveCompanySubdata(activeCompany.id);
-  }, [isOpen, activeCompany]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, activeCompany, storageMode]);
 
   const refreshActiveCompanySubdata = async (companyId: string) => {
     const [bks, pts, lgs] = await Promise.all([
@@ -209,7 +213,11 @@ export function CompanyManagerModal({
       await companyRepo.removeCascade(id);
       setConfirmDeleteCompId(null);
       resetCompanyForm();
-      setNotice('Đã xóa công ty và toàn bộ dữ liệu liên quan khỏi máy.');
+      setNotice(
+        isCloud
+          ? `Đã xóa công ty và toàn bộ dữ liệu liên quan khỏi ${workspaceName}.`
+          : 'Đã xóa công ty và toàn bộ dữ liệu liên quan khỏi máy.'
+      );
       await onDataChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Lỗi khi xóa công ty.');
@@ -239,7 +247,7 @@ export function CompanyManagerModal({
         phuongThucThanhToanMacDinh,
       };
       if (editingBankId) {
-        await bankAccountRepo.update(editingBankId, payload);
+        await bankAccountRepo.update(editingBankId, payload, activeCompany.id);
         setNotice('Đã cập nhật tài khoản ngân hàng.');
       } else {
         await bankAccountRepo.create(payload);
@@ -255,7 +263,7 @@ export function CompanyManagerModal({
 
   const handleDeleteBankAccount = async (id: string) => {
     if (!activeCompany) return;
-    await bankAccountRepo.remove(id);
+    await bankAccountRepo.remove(id, activeCompany.id);
     if (editingBankId === id) resetBankForm();
     await refreshActiveCompanySubdata(activeCompany.id);
     await onDataChanged(activeCompany.id);
@@ -284,7 +292,9 @@ export function CompanyManagerModal({
       setNotice(
         importMode === 'REPLACE'
           ? `Đã thay thế toàn bộ danh mục với ${count} đối tượng.`
-          : `Đã cập nhật bổ sung (Upsert) ${count} đối tượng vào IndexedDB.`
+          : `Đã cập nhật bổ sung (Upsert) ${count} đối tượng vào ${
+              isCloud ? workspaceName : 'IndexedDB cục bộ'
+            }.`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Lỗi đọc file danh mục đối tượng.');
@@ -321,7 +331,7 @@ export function CompanyManagerModal({
 
   const handleDeletePartner = async (id: string) => {
     if (!activeCompany) return;
-    await partnerRepo.deleteById(id);
+    await partnerRepo.deleteById(id, activeCompany.id);
     await refreshActiveCompanySubdata(activeCompany.id);
     await onDataChanged(activeCompany.id);
   };
@@ -333,7 +343,7 @@ export function CompanyManagerModal({
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
-              Quản trị Doanh nghiệp &amp; Danh mục Cục bộ
+              Quản trị Doanh nghiệp &amp; Danh mục ({isCloud ? `Online: ${workspaceName}` : 'Lưu tại máy'})
             </h2>
             {activeCompany && (
               <p className="text-xs text-slate-500 mt-0.5">
@@ -529,11 +539,11 @@ export function CompanyManagerModal({
 
               <div className="lg:col-span-7">
                 <h3 className="text-sm font-semibold text-slate-900 mb-3">
-                  Danh sách doanh nghiệp trên máy ({companies.length})
+                  Danh sách doanh nghiệp ({isCloud ? workspaceName : 'trên máy'}) ({companies.length})
                 </h3>
                 {companies.length === 0 ? (
                   <div className="border border-dashed border-slate-300 rounded-lg p-8 text-center text-xs text-slate-500">
-                    Chưa có công ty nào trong IndexedDB. Hãy thêm công ty ở khung bên trái.
+                    Chưa có công ty nào trong {isCloud ? workspaceName : 'IndexedDB'}. Hãy thêm công ty ở khung bên trái.
                   </div>
                 ) : (
                   <div className="border border-slate-200 rounded-lg divide-y divide-slate-200 overflow-hidden">

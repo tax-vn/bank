@@ -1,0 +1,536 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 0: Global Default-Deny Safety Net (MUST be first rule block)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Phase 3: Reusable Hardened Global Primitives
+    // =========================================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    function authEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailId(emailId) {
+      return emailId is string
+        && emailId.size() >= 5
+        && emailId.size() <= 128
+        && emailId.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser() && authEmail() == 'thongbao.khaithue@gmail.com';
+    }
+
+    function allowedUserPath(emailLower) {
+      return /databases/$(database)/documents/allowedUsers/$(emailLower);
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        isVerifiedUser()
+        && exists(allowedUserPath(authEmail()))
+        && get(allowedUserPath(authEmail())).data.active == true
+        && get(allowedUserPath(authEmail())).data.role == 'admin'
+      );
+    }
+
+    function isAllowedMember() {
+      return isBootstrapAdmin() || (
+        isVerifiedUser()
+        && exists(allowedUserPath(authEmail()))
+        && get(allowedUserPath(authEmail())).data.active == true
+      );
+    }
+
+    function companyExists(companyId) {
+      return exists(/databases/$(database)/documents/companies/$(companyId));
+    }
+
+    // =========================================================================
+    // Pillar 2: Validation Blueprints (Synchronized with firebase-blueprint.json)
+    // =========================================================================
+
+    function isValidAllowedUser(data, emailLower) {
+      return data.keys().hasAll([
+          'email', 'displayName', 'role', 'active', 'addedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'email', 'displayName', 'role', 'active', 'addedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.email is string
+        && data.email == emailLower
+        && isValidEmailId(data.email)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && data.role is string
+        && data.role in ['admin', 'member']
+        && data.active is bool
+        && data.addedBy is string
+        && data.addedBy.size() >= 1
+        && data.addedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCompany(data, companyId) {
+      return data.keys().hasAll([
+          'id', 'mst', 'tenCongTy', 'tenVietTat', 'cheDoKeToan', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'mst', 'tenCongTy', 'tenVietTat', 'cheDoKeToan', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string
+        && data.id == companyId
+        && isValidId(data.id)
+        && data.mst is string
+        && data.mst.size() >= 1
+        && data.mst.size() <= 32
+        && data.tenCongTy is string
+        && data.tenCongTy.size() >= 1
+        && data.tenCongTy.size() <= 300
+        && data.tenVietTat is string
+        && data.tenVietTat.size() >= 1
+        && data.tenVietTat.size() <= 100
+        && data.cheDoKeToan is string
+        && data.cheDoKeToan in ['TT99', 'TT200', 'TT133']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidColumnMapping(cfg) {
+      return cfg is map
+        && cfg.keys().hasAll(['headerRowIndex', 'columnMap'])
+        && cfg.keys().hasOnly(['headerRowIndex', 'columnMap', 'detectedBankCode', 'detectedBankName'])
+        && cfg.headerRowIndex is int
+        && cfg.headerRowIndex >= 0
+        && cfg.headerRowIndex <= 1000
+        && cfg.columnMap is map
+        && (!('detectedBankCode' in cfg) || (cfg.detectedBankCode is string && cfg.detectedBankCode.size() <= 40))
+        && (!('detectedBankName' in cfg) || (cfg.detectedBankName is string && cfg.detectedBankName.size() <= 120));
+    }
+
+    function isValidBankAccount(data, companyId, bankAccountId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'soTaiKhoan', 'tenNganHang', 'loaiTien', 'tyGiaMacDinh',
+          'tienToBaoCo', 'soTiepTheoBaoCo', 'tienToBaoNo', 'soTiepTheoBaoNo',
+          'phuongThucThanhToanMacDinh', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'soTaiKhoan', 'tenNganHang', 'loaiTien', 'tyGiaMacDinh',
+          'tienToBaoCo', 'soTiepTheoBaoCo', 'tienToBaoNo', 'soTiepTheoBaoNo',
+          'soTiepTheoPhieuThu', 'soTiepTheoPhieuChi',
+          'phuongThucThanhToanMacDinh', 'columnMappingConfig', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string
+        && data.id == bankAccountId
+        && isValidId(data.id)
+        && data.companyId is string
+        && data.companyId == companyId
+        && isValidId(data.companyId)
+        && data.soTaiKhoan is string
+        && data.soTaiKhoan.size() >= 1
+        && data.soTaiKhoan.size() <= 64
+        && data.tenNganHang is string
+        && data.tenNganHang.size() >= 1
+        && data.tenNganHang.size() <= 200
+        && data.loaiTien is string
+        && data.loaiTien.size() >= 1
+        && data.loaiTien.size() <= 16
+        && data.tyGiaMacDinh is number
+        && data.tyGiaMacDinh > 0
+        && data.tienToBaoCo is string
+        && data.tienToBaoCo.size() <= 32
+        && data.soTiepTheoBaoCo is number
+        && data.soTiepTheoBaoCo >= 1
+        && data.tienToBaoNo is string
+        && data.tienToBaoNo.size() <= 32
+        && data.soTiepTheoBaoNo is number
+        && data.soTiepTheoBaoNo >= 1
+        && (!('soTiepTheoPhieuThu' in data) || (data.soTiepTheoPhieuThu is number && data.soTiepTheoPhieuThu >= 1))
+        && (!('soTiepTheoPhieuChi' in data) || (data.soTiepTheoPhieuChi is number && data.soTiepTheoPhieuChi >= 1))
+        && data.phuongThucThanhToanMacDinh is string
+        && data.phuongThucThanhToanMacDinh.size() <= 120
+        && (!('columnMappingConfig' in data) || isValidColumnMapping(data.columnMappingConfig))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPartner(data, companyId, partnerId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'maDoiTuong', 'mst', 'tenDoiTuong', 'loai',
+          'diaChi', 'dienThoai', 'nhomKhNcc', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'maDoiTuong', 'mst', 'tenDoiTuong', 'loai',
+          'diaChi', 'dienThoai', 'nhomKhNcc', 'updatedAt'
+        ])
+        && data.id is string
+        && data.id == partnerId
+        && isValidId(data.id)
+        && data.companyId is string
+        && data.companyId == companyId
+        && isValidId(data.companyId)
+        && data.maDoiTuong is string
+        && data.maDoiTuong.size() >= 1
+        && data.maDoiTuong.size() <= 80
+        && data.mst is string
+        && data.mst.size() <= 32
+        && data.tenDoiTuong is string
+        && data.tenDoiTuong.size() >= 1
+        && data.tenDoiTuong.size() <= 300
+        && data.loai is string
+        && data.loai in ['KH', 'NCC', 'KH_NCC']
+        && data.diaChi is string
+        && data.diaChi.size() <= 500
+        && data.dienThoai is string
+        && data.dienThoai.size() <= 50
+        && data.nhomKhNcc is string
+        && data.nhomKhNcc.size() <= 120
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMappingRule(data, companyId, ruleId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'pattern', 'matchType', 'maDoiTuong',
+          'tkNoGoiY', 'tkCoGoiY', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'pattern', 'matchType', 'maDoiTuong',
+          'tkNoGoiY', 'tkCoGoiY', 'updatedAt'
+        ])
+        && data.id is string
+        && data.id == ruleId
+        && isValidId(data.id)
+        && data.companyId is string
+        && data.companyId == companyId
+        && isValidId(data.companyId)
+        && data.pattern is string
+        && data.pattern.size() >= 1
+        && data.pattern.size() <= 200
+        && data.matchType is string
+        && data.matchType in ['KEYWORD', 'COUNTERPARTY_STK']
+        && data.maDoiTuong is string
+        && data.maDoiTuong.size() >= 1
+        && data.maDoiTuong.size() <= 80
+        && data.tkNoGoiY is string
+        && data.tkNoGoiY.size() <= 32
+        && data.tkCoGoiY is string
+        && data.tkCoGoiY.size() <= 32
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReconciliationLog(data, companyId, logId) {
+      return data.keys().hasAll([
+          'id', 'companyId', 'bankAccountId', 'kyDoiChieu',
+          'soDuDauKy', 'soDuCuoiKy', 'tongDong', 'tyLeKhop', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'companyId', 'bankAccountId', 'kyDoiChieu',
+          'soDuDauKy', 'soDuCuoiKy', 'tongDong', 'tyLeKhop', 'createdAt'
+        ])
+        && data.id is string
+        && data.id == logId
+        && isValidId(data.id)
+        && data.companyId is string
+        && data.companyId == companyId
+        && isValidId(data.companyId)
+        && data.bankAccountId is string
+        && isValidId(data.bankAccountId)
+        && data.kyDoiChieu is string
+        && data.kyDoiChieu.size() >= 1
+        && data.kyDoiChieu.size() <= 100
+        && data.soDuDauKy is number
+        && data.soDuCuoiKy is number
+        && data.tongDong is number
+        && data.tongDong >= 0
+        && data.tyLeKhop is number
+        && data.tyLeKhop >= 0
+        && data.tyLeKhop <= 100
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection 1: /allowedUsers/{emailLower} (PII Isolated, Admin RBAC)
+    // =========================================================================
+
+    match /allowedUsers/{emailLower} {
+      allow get: if isVerifiedUser()
+        && isValidEmailId(emailLower)
+        && (authEmail() == emailLower || isAdmin());
+
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidEmailId(emailLower)
+        && isValidAllowedUser(incoming(), emailLower)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerifiedUser()
+        && isValidEmailId(emailLower)
+        && isValidAllowedUser(incoming(), emailLower)
+        && incoming().email == existing().email
+        && incoming().addedBy == existing().addedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'active', 'updatedAt'])
+        && isAdmin();
+
+      allow delete: if isVerifiedUser()
+        && isValidEmailId(emailLower)
+        && emailLower != authEmail()
+        && isAdmin();
+    }
+
+    // =========================================================================
+    // Collection 2: /companies/{companyId} + 4 Subcollections
+    // =========================================================================
+
+    match /companies/{companyId} {
+      allow get: if isVerifiedUser()
+        && isValidId(companyId)
+        && isAllowedMember();
+
+      allow list: if isAllowedMember();
+
+      allow create: if isVerifiedUser()
+        && isValidId(companyId)
+        && isValidCompany(incoming(), companyId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAllowedMember();
+
+      allow update: if isVerifiedUser()
+        && isValidId(companyId)
+        && isValidCompany(incoming(), companyId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAllowedMember()
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'mst', 'tenCongTy', 'tenVietTat', 'cheDoKeToan', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(companyId)
+        && isAllowedMember();
+
+      // -----------------------------------------------------------------------
+      // Subcollection 2a: /companies/{companyId}/bankAccounts/{bankAccountId}
+      // -----------------------------------------------------------------------
+      match /bankAccounts/{bankAccountId} {
+        allow get: if isVerifiedUser()
+          && isValidId(companyId)
+          && isValidId(bankAccountId)
+          && isAllowedMember()
+          && companyExists(companyId);
+
+        allow list: if isAllowedMember()
+          && isValidId(companyId)
+          && companyExists(companyId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(companyId)
+          && isValidId(bankAccountId)
+          && isValidBankAccount(incoming(), companyId, bankAccountId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isAllowedMember()
+          && companyExists(companyId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(companyId)
+          && isValidId(bankAccountId)
+          && isValidBankAccount(incoming(), companyId, bankAccountId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isAllowedMember()
+          && companyExists(companyId)
+          && (
+            isAdmin()
+            // Action: Update voucher sequence counters
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'soTiepTheoBaoCo', 'soTiepTheoBaoNo', 'soTiepTheoPhieuThu', 'soTiepTheoPhieuChi', 'updatedAt'
+            ])
+            // Action: Save column mapping config
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'columnMappingConfig', 'updatedAt'
+            ])
+            // Action: Update bank account metadata
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'soTaiKhoan', 'tenNganHang', 'loaiTien', 'tyGiaMacDinh',
+              'tienToBaoCo', 'soTiepTheoBaoCo', 'tienToBaoNo', 'soTiepTheoBaoNo',
+              'soTiepTheoPhieuThu', 'soTiepTheoPhieuChi',
+              'phuongThucThanhToanMacDinh', 'columnMappingConfig', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(companyId)
+          && isValidId(bankAccountId)
+          && isAllowedMember()
+          && companyExists(companyId);
+      }
+
+      // -----------------------------------------------------------------------
+      // Subcollection 2b: /companies/{companyId}/partners/{partnerId}
+      // -----------------------------------------------------------------------
+      match /partners/{partnerId} {
+        allow get: if isVerifiedUser()
+          && isValidId(companyId)
+          && isValidId(partnerId)
+          && isAllowedMember()
+          && companyExists(companyId);
+
+        allow list: if isAllowedMember()
+          && isValidId(companyId)
+          && companyExists(companyId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(companyId)
+          && isValidId(partnerId)
+          && isValidPartner(incoming(), companyId, partnerId)
+          && incoming().updatedAt == request.time
+          && isAllowedMember()
+          && companyExists(companyId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(companyId)
+          && isValidId(partnerId)
+          && isValidPartner(incoming(), companyId, partnerId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().updatedAt == request.time
+          && isAllowedMember()
+          && companyExists(companyId)
+          && (
+            isAdmin()
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'maDoiTuong', 'mst', 'tenDoiTuong', 'loai',
+              'diaChi', 'dienThoai', 'nhomKhNcc', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(companyId)
+          && isValidId(partnerId)
+          && isAllowedMember()
+          && companyExists(companyId);
+      }
+
+      // -----------------------------------------------------------------------
+      // Subcollection 2c: /companies/{companyId}/mappingRules/{ruleId}
+      // -----------------------------------------------------------------------
+      match /mappingRules/{ruleId} {
+        allow get: if isVerifiedUser()
+          && isValidId(companyId)
+          && isValidId(ruleId)
+          && isAllowedMember()
+          && companyExists(companyId);
+
+        allow list: if isAllowedMember()
+          && isValidId(companyId)
+          && companyExists(companyId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(companyId)
+          && isValidId(ruleId)
+          && isValidMappingRule(incoming(), companyId, ruleId)
+          && incoming().updatedAt == request.time
+          && isAllowedMember()
+          && companyExists(companyId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(companyId)
+          && isValidId(ruleId)
+          && isValidMappingRule(incoming(), companyId, ruleId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().updatedAt == request.time
+          && isAllowedMember()
+          && companyExists(companyId)
+          && (
+            isAdmin()
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'pattern', 'matchType', 'maDoiTuong', 'tkNoGoiY', 'tkCoGoiY', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(companyId)
+          && isValidId(ruleId)
+          && isAllowedMember()
+          && companyExists(companyId);
+      }
+
+      // -----------------------------------------------------------------------
+      // Subcollection 2d: /companies/{companyId}/reconciliationLogs/{logId}
+      // -----------------------------------------------------------------------
+      match /reconciliationLogs/{logId} {
+        allow get: if isVerifiedUser()
+          && isValidId(companyId)
+          && isValidId(logId)
+          && isAllowedMember()
+          && companyExists(companyId);
+
+        allow list: if isAllowedMember()
+          && isValidId(companyId)
+          && companyExists(companyId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(companyId)
+          && isValidId(logId)
+          && isValidReconciliationLog(incoming(), companyId, logId)
+          && incoming().createdAt == request.time
+          && isAllowedMember()
+          && companyExists(companyId);
+
+        // Append-only audit logs: forbid updates
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(companyId)
+          && isValidId(logId)
+          && isAllowedMember()
+          && companyExists(companyId);
+      }
+    }
+  }
+}

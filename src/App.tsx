@@ -3,11 +3,17 @@ import {
   AlertCircle,
   BookOpen,
   Building2,
+  Cloud,
   Database,
+  FolderOpen,
   HardDrive,
+  Laptop,
+  LogOut,
   Palette,
   Plus,
+  RefreshCw,
   Settings,
+  Shield,
   Sparkles,
 } from 'lucide-react';
 import type {
@@ -21,19 +27,18 @@ import type {
   ReconciledRow,
   RuleMatchType,
 } from './types';
-import { companyRepo } from './services/storage/companyRepo';
-import { bankAccountRepo } from './services/storage/bankAccountRepo';
-import { partnerRepo } from './services/storage/partnerRepo';
-import { ruleRepo } from './services/storage/ruleRepo';
-import { getUnsavedBackupChanges } from './services/storage/db';
+import { useStorage } from './contexts/StorageContext';
+import { getUnsavedBackupChanges } from './services/storage/local/db';
 import { createSampleCompanyAndData } from './services/storage/sampleDataService';
 import {
   extractInvoicesFromRows,
   extractStatementRows,
+  parsePartnerListFromRows,
+  readExcelOrCsvFile,
   type InvoiceField,
   type RawSheetData,
 } from './utils/excelParsers';
-import { detectBankStatementStructure } from './utils/bankStatementDetector';
+import { detectBankStatementStructure, parseBankAmount } from './utils/bankStatementDetector';
 import { detectInvoiceColumns } from './utils/excelParsers';
 import {
   computeValidationSummary,
@@ -45,7 +50,6 @@ import {
   saveTier1KeywordConfigs,
 } from './utils/reconciliationEngine';
 import { normalizeCompanyName } from './utils/normalizeVN';
-import { parseBankAmount } from './utils/bankStatementDetector';
 import { CompanySwitcher } from './components/CompanySwitcher';
 import { CompanyManagerModal, type ManagerTab } from './components/CompanyManagerModal';
 import { BackupRestoreModal } from './components/BackupRestoreModal';
@@ -56,6 +60,9 @@ import { MappingRulesModal } from './components/MappingRulesModal';
 import { MisaExportModal } from './components/MisaExportModal';
 import { AppearanceModal } from './components/AppearanceModal';
 import { UserGuideModal } from './components/UserGuideModal';
+import { GoogleDriveModal, type DriveModalMode } from './components/GoogleDriveModal';
+import { AllowedUsersModal } from './components/AllowedUsersModal';
+import { OnlineStatusDialogs } from './components/OnlineStatusDialogs';
 import {
   applyAppearanceToDocument,
   DEFAULT_APPEARANCE,
@@ -67,20 +74,37 @@ import defaultBrandIcon from './assets/images/brand_icon_accounting_179724650581
 
 type WorkspaceStage = 'UPLOAD' | 'MAP_COLUMNS' | 'RECONCILE';
 
-const ACTIVE_COMPANY_KEY = 'snh_active_company_id';
+function getActiveCompanyStorageKey(mode: 'LOCAL' | 'CLOUD'): string {
+  return mode === 'CLOUD' ? 'snh_active_company_id_cloud' : 'snh_active_company_id';
+}
 
 export default function App() {
+  const {
+    storageMode,
+    repos,
+    user,
+    isAdmin,
+    workspaceName,
+    isSigningIn,
+    driveToken,
+    signInOnline,
+    signOutToLocal,
+    connectGoogleDrive,
+  } = useStorage();
+  const isCloud = storageMode === 'CLOUD';
+
   const [loading, setLoading] = useState(true);
+  const [syncingCloud, setSyncingCloud] = useState(false);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [activeCompany, setActiveCompany] = useState<Company | null>(null);
 
-  // Active company isolated IndexedDB data
+  // Active company isolated data (from IndexedDB in LOCAL mode or Firestore in CLOUD mode)
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [selectedBankAccount, setSelectedBankAccount] = useState<BankAccount | null>(null);
   const [partners, setPartners] = useState<Partner[]>([]);
   const [rules, setRules] = useState<MappingRule[]>([]);
 
-  // Active reconciliation session (strictly cleared on company switch!)
+  // Active reconciliation session (strictly cleared on company switch or storage mode switch!)
   const [stage, setStage] = useState<WorkspaceStage>('UPLOAD');
   const [statementFile, setStatementFile] = useState<RawSheetData | null>(null);
   const [invoiceFile, setInvoiceFile] = useState<RawSheetData | null>(null);
@@ -92,7 +116,7 @@ export default function App() {
   const [openingBalanceInput, setOpeningBalanceInput] = useState('0');
   const [closingBalanceInput, setClosingBalanceInput] = useState('');
 
-  // Modals & backup reminder
+  // Modals
   const [managerOpen, setManagerOpen] = useState(false);
   const [managerInitialTab, setManagerInitialTab] = useState<ManagerTab>('COMPANIES');
   const [managerStartCreate, setManagerStartCreate] = useState(false);
@@ -101,6 +125,10 @@ export default function App() {
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [allowedUsersOpen, setAllowedUsersOpen] = useState(false);
+  const [driveModalOpen, setDriveModalOpen] = useState(false);
+  const [driveModalMode, setDriveModalMode] = useState<DriveModalMode>('BROWSE');
+
   const [appearance, setAppearance] = useState<AppearanceSettings>(() =>
     loadAppearanceSettings()
   );
@@ -123,22 +151,25 @@ export default function App() {
     setClosingBalanceInput('');
   }, []);
 
-  const loadCompanySubData = useCallback(async (companyId: string, preferredBankId?: string) => {
-    const [bks, pts, rls] = await Promise.all([
-      bankAccountRepo.listByCompany(companyId),
-      partnerRepo.listByCompany(companyId),
-      ruleRepo.listByCompany(companyId),
-    ]);
-    setBankAccounts(bks);
-    setPartners(pts);
-    setRules(rls);
-    setKeywordConfigs(loadTier1KeywordConfigs(companyId));
-    setSelectedBankAccount((prev) => {
-      const targetId = preferredBankId ?? prev?.id;
-      const found = targetId ? bks.find((b) => b.id === targetId) : undefined;
-      return found ?? bks[0] ?? null;
-    });
-  }, []);
+  const loadCompanySubData = useCallback(
+    async (companyId: string, preferredBankId?: string) => {
+      const [bks, pts, rls] = await Promise.all([
+        repos.bankAccountRepo.listByCompany(companyId),
+        repos.partnerRepo.listByCompany(companyId),
+        repos.ruleRepo.listByCompany(companyId),
+      ]);
+      setBankAccounts(bks);
+      setPartners(pts);
+      setRules(rls);
+      setKeywordConfigs(loadTier1KeywordConfigs(companyId));
+      setSelectedBankAccount((prev) => {
+        const targetId = preferredBankId ?? prev?.id;
+        const found = targetId ? bks.find((b) => b.id === targetId) : undefined;
+        return found ?? bks[0] ?? null;
+      });
+    },
+    [repos]
+  );
 
   const handleKeywordConfigsChange = useCallback(
     (next: KeywordCategoryConfig[]) => {
@@ -152,16 +183,17 @@ export default function App() {
 
   const refreshAllFromDb = useCallback(
     async (selectCompanyId?: string, clearSessionIfCompanyChanged = true) => {
+      const storageKey = getActiveCompanyStorageKey(storageMode);
       try {
         setDbError(null);
-        const list = await companyRepo.list();
+        const list = await repos.companyRepo.list();
         setCompanies(list);
 
         let nextCompany: Company | null = null;
         if (selectCompanyId) {
           nextCompany = list.find((c) => c.id === selectCompanyId) ?? null;
         } else {
-          const savedId = localStorage.getItem(ACTIVE_COMPANY_KEY);
+          const savedId = localStorage.getItem(storageKey);
           nextCompany =
             (savedId ? list.find((c) => c.id === savedId) : undefined) ?? list[0] ?? null;
         }
@@ -170,13 +202,13 @@ export default function App() {
         setActiveCompany(nextCompany);
 
         if (nextCompany) {
-          localStorage.setItem(ACTIVE_COMPANY_KEY, nextCompany.id);
+          localStorage.setItem(storageKey, nextCompany.id);
           if (companyChanged && clearSessionIfCompanyChanged) {
             resetSessionState();
           }
           await loadCompanySubData(nextCompany.id);
         } else {
-          localStorage.removeItem(ACTIVE_COMPANY_KEY);
+          localStorage.removeItem(storageKey);
           setBankAccounts([]);
           setSelectedBankAccount(null);
           setPartners([]);
@@ -184,55 +216,108 @@ export default function App() {
           resetSessionState();
         }
       } catch (err) {
-        console.error('IndexedDB load error:', err);
+        console.error(`Storage load error (${storageMode}):`, err);
         setDbError(
           err instanceof Error
             ? err.message
+            : storageMode === 'CLOUD'
+            ? `Không thể nạp dữ liệu từ ${workspaceName} (Firebase Firestore).`
             : 'Không thể mở cơ sở dữ liệu IndexedDB trên trình duyệt này.'
         );
       } finally {
         setLoading(false);
       }
     },
-    [activeCompany?.id, loadCompanySubData, resetSessionState]
+    [activeCompany?.id, loadCompanySubData, repos, resetSessionState, storageMode, workspaceName]
   );
 
+  // Strictly clear session state & reload companies whenever storageMode (LOCAL <-> CLOUD) changes
   useEffect(() => {
-    void refreshAllFromDb();
+    setLoading(true);
+    resetSessionState();
+    setActiveCompany(null);
+    setBankAccounts([]);
+    setSelectedBankAccount(null);
+    setPartners([]);
+    setRules([]);
+    setAllowedUsersOpen(false);
+    void refreshAllFromDb(undefined, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [storageMode]);
 
   useEffect(() => {
     const handler = (e: Event) => {
       const custom = e as CustomEvent<number>;
-      setUnsavedChanges(typeof custom.detail === 'number' ? custom.detail : getUnsavedBackupChanges());
+      setUnsavedChanges(
+        typeof custom.detail === 'number' ? custom.detail : getUnsavedBackupChanges()
+      );
     };
     window.addEventListener('snh-mutation-count', handler);
     return () => window.removeEventListener('snh-mutation-count', handler);
   }, []);
+
+  const handleManualCloudRefresh = async () => {
+    setSyncingCloud(true);
+    try {
+      await refreshAllFromDb(activeCompany?.id, false);
+    } finally {
+      setSyncingCloud(false);
+    }
+  };
+
+  const handleOpenDrivePicker = useCallback((target: 'STATEMENT' | 'INVOICE' | 'PARTNER') => {
+    setDriveModalMode(
+      target === 'STATEMENT'
+        ? 'PICK_STATEMENT'
+        : target === 'INVOICE'
+        ? 'PICK_INVOICE'
+        : 'PICK_PARTNER'
+    );
+    setDriveModalOpen(true);
+  }, []);
+
+  const handleSpreadsheetPickedFromDrive = useCallback(
+    async (file: File, target: 'STATEMENT' | 'INVOICE' | 'PARTNER') => {
+      const raw = await readExcelOrCsvFile(file);
+      if (target === 'STATEMENT') {
+        setStatementFile(raw);
+      } else if (target === 'INVOICE') {
+        setInvoiceFile(raw);
+      } else if (activeCompany) {
+        const parsed = parsePartnerListFromRows(raw.rows);
+        if (parsed.length === 0) {
+          throw new Error('Tệp danh mục đối tượng từ Google Drive không có dữ liệu hợp lệ.');
+        }
+        await repos.partnerRepo.bulkUpsert(activeCompany.id, parsed);
+        const pts = await repos.partnerRepo.listByCompany(activeCompany.id);
+        setPartners(pts);
+      }
+    },
+    [activeCompany, repos.partnerRepo]
+  );
 
   // Strict Data Isolation when switching company
   const handleSwitchCompany = async (company: Company) => {
     if (company.id === activeCompany?.id) return;
     resetSessionState();
     setActiveCompany(company);
-    localStorage.setItem(ACTIVE_COMPANY_KEY, company.id);
+    localStorage.setItem(getActiveCompanyStorageKey(storageMode), company.id);
     await loadCompanySubData(company.id);
   };
 
   const handleCreateSampleCompanyAndRun = async (runDirectlyToTable = false) => {
     setCreatingSample(true);
     try {
-      const bundle = await createSampleCompanyAndData();
-      const list = await companyRepo.list();
+      const bundle = await createSampleCompanyAndData(repos);
+      const list = await repos.companyRepo.list();
       setCompanies(list);
       setActiveCompany(bundle.company);
-      localStorage.setItem(ACTIVE_COMPANY_KEY, bundle.company.id);
+      localStorage.setItem(getActiveCompanyStorageKey(storageMode), bundle.company.id);
 
       const [bks, pts, rls] = await Promise.all([
-        bankAccountRepo.listByCompany(bundle.company.id),
-        partnerRepo.listByCompany(bundle.company.id),
-        ruleRepo.listByCompany(bundle.company.id),
+        repos.bankAccountRepo.listByCompany(bundle.company.id),
+        repos.partnerRepo.listByCompany(bundle.company.id),
+        repos.ruleRepo.listByCompany(bundle.company.id),
       ]);
       setBankAccounts(bks);
       setSelectedBankAccount(bundle.bankAccount);
@@ -299,8 +384,15 @@ export default function App() {
     if (!activeCompany || !selectedBankAccount || !statementFile) return;
 
     if (params.saveMappingToAccount) {
-      await bankAccountRepo.updateColumnMapping(selectedBankAccount.id, params.statementConfig);
-      const updated = await bankAccountRepo.getById(selectedBankAccount.id);
+      await repos.bankAccountRepo.updateColumnMapping(
+        selectedBankAccount.id,
+        params.statementConfig,
+        activeCompany.id
+      );
+      const updated = await repos.bankAccountRepo.getById(
+        selectedBankAccount.id,
+        activeCompany.id
+      );
       if (updated) {
         setSelectedBankAccount(updated);
         setBankAccounts((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
@@ -393,7 +485,7 @@ export default function App() {
     );
 
     if (params.saveAsRule && params.rulePattern.trim()) {
-      await ruleRepo.upsertRule({
+      await repos.ruleRepo.upsertRule({
         companyId: activeCompany.id,
         pattern: params.rulePattern.trim(),
         matchType: params.ruleMatchType,
@@ -401,7 +493,7 @@ export default function App() {
         tkNoGoiY: targetRow?.tkNo,
         tkCoGoiY: targetRow?.tkCo,
       });
-      const updatedRules = await ruleRepo.listByCompany(activeCompany.id);
+      const updatedRules = await repos.ruleRepo.listByCompany(activeCompany.id);
       setRules(updatedRules);
     }
   };
@@ -417,7 +509,7 @@ export default function App() {
     saveAsRule: boolean;
   }): Promise<Partner | null> => {
     if (!activeCompany) return null;
-    const created = await partnerRepo.upsertPartner({
+    const created = await repos.partnerRepo.upsertPartner({
       companyId: activeCompany.id,
       maDoiTuong: params.maDoiTuong,
       mst: params.mst,
@@ -427,16 +519,21 @@ export default function App() {
       dienThoai: params.dienThoai,
     });
 
-    const updatedPartners = await partnerRepo.listByCompany(activeCompany.id);
+    const updatedPartners = await repos.partnerRepo.listByCompany(activeCompany.id);
     setPartners(updatedPartners);
     setNewSessionPartners((prev) => {
-      const exists = prev.some((p) => p.maDoiTuong.toUpperCase() === created.maDoiTuong.toUpperCase());
-      return exists ? prev.map((p) => (p.maDoiTuong.toUpperCase() === created.maDoiTuong.toUpperCase() ? created : p)) : [...prev, created];
+      const exists = prev.some(
+        (p) => p.maDoiTuong.toUpperCase() === created.maDoiTuong.toUpperCase()
+      );
+      return exists
+        ? prev.map((p) =>
+            p.maDoiTuong.toUpperCase() === created.maDoiTuong.toUpperCase() ? created : p
+          )
+        : [...prev, created];
     });
 
     const targetRow = reconciledRows.find((r) => r.id === params.rowId);
 
-    // Update the edited row AND any other row in the session sharing the same invoice MST
     setReconciledRows((prev) =>
       prev.map((r) => {
         const sameRow = r.id === params.rowId;
@@ -467,7 +564,7 @@ export default function App() {
           ? targetRow.counterpartyHint
           : normalizeCompanyName(created.tenDoiTuong);
       if (stk.length >= 6) {
-        await ruleRepo.upsertRule({
+        await repos.ruleRepo.upsertRule({
           companyId: activeCompany.id,
           pattern: stk,
           matchType: 'COUNTERPARTY_STK',
@@ -476,7 +573,7 @@ export default function App() {
           tkCoGoiY: targetRow.tkCo,
         });
       } else if (core.length >= 2) {
-        await ruleRepo.upsertRule({
+        await repos.ruleRepo.upsertRule({
           companyId: activeCompany.id,
           pattern: core,
           matchType: 'KEYWORD',
@@ -485,7 +582,7 @@ export default function App() {
           tkCoGoiY: targetRow.tkCo,
         });
       }
-      const updatedRules = await ruleRepo.listByCompany(activeCompany.id);
+      const updatedRules = await repos.ruleRepo.listByCompany(activeCompany.id);
       setRules(updatedRules);
     }
 
@@ -519,7 +616,7 @@ export default function App() {
     );
 
     if (params.hint.trim()) {
-      await ruleRepo.upsertRule({
+      await repos.ruleRepo.upsertRule({
         companyId: activeCompany.id,
         pattern: params.hint.trim(),
         matchType: 'KEYWORD',
@@ -527,7 +624,7 @@ export default function App() {
         tkNoGoiY: params.tkNoGoiY,
         tkCoGoiY: params.tkCoGoiY,
       });
-      const updatedRules = await ruleRepo.listByCompany(activeCompany.id);
+      const updatedRules = await repos.ruleRepo.listByCompany(activeCompany.id);
       setRules(updatedRules);
     }
   };
@@ -536,8 +633,8 @@ export default function App() {
     if (!activeCompany) return 0;
     const candidates = extractBulkRuleCandidates(reconciledRows);
     if (candidates.length === 0) return 0;
-    const savedCount = await ruleRepo.bulkUpsertRules(activeCompany.id, candidates);
-    const updatedRules = await ruleRepo.listByCompany(activeCompany.id);
+    const savedCount = await repos.ruleRepo.bulkUpsertRules(activeCompany.id, candidates);
+    const updatedRules = await repos.ruleRepo.listByCompany(activeCompany.id);
     setRules(updatedRules);
     return savedCount;
   };
@@ -545,14 +642,14 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col app-canvas text-slate-900">
       {/* Top Navigation Header */}
-      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 lg:px-6 h-14 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5 min-w-0">
-          <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
+      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-3 lg:px-5 min-h-14 py-1.5 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
             {appearance.logoStyle === 'LOGO_ONLY' && appearance.customLogoDataUrl ? (
               <img
                 src={appearance.customLogoDataUrl}
                 alt={appearance.brandName || DEFAULT_APPEARANCE.brandName}
-                className="h-8 max-w-[160px] object-contain"
+                className="h-8 max-w-[150px] object-contain"
               />
             ) : (
               <>
@@ -584,9 +681,28 @@ export default function App() {
               setManagerOpen(true);
             }}
           />
+
+          {/* Active Storage Mode Indicator */}
+          {isCloud ? (
+            <div
+              className="hidden md:flex items-center gap-1.5 h-7 px-2.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md whitespace-nowrap shrink-0"
+              title={`Đang kết nối Firebase Cloud Firestore (${user?.email || ''})`}
+            >
+              <Cloud className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Online: {workspaceName}</span>
+            </div>
+          ) : (
+            <div
+              className="hidden md:flex items-center gap-1.5 h-7 px-2.5 text-[11px] font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded-md whitespace-nowrap shrink-0"
+              title="Dữ liệu đang lưu trực tiếp trên trình duyệt máy này (IndexedDB)"
+            >
+              <Laptop className="w-3.5 h-3.5 text-slate-600" />
+              <span>Lưu tại máy (Cục bộ)</span>
+            </div>
+          )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
           <button
             type="button"
             onClick={() => {
@@ -594,7 +710,7 @@ export default function App() {
               setManagerStartCreate(true);
               setManagerOpen(true);
             }}
-            className="hidden xl:flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="hidden 2xl:flex items-center gap-1 h-8 px-2.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
             Thêm công ty
@@ -607,45 +723,120 @@ export default function App() {
               setManagerStartCreate(false);
               setManagerOpen(true);
             }}
-            className="flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             <Settings className="w-3.5 h-3.5 text-slate-500" />
-            Quản trị Công ty
+            <span className="hidden sm:inline">Quản trị CT</span>
           </button>
 
           <button
             type="button"
             onClick={() => setBackupOpen(true)}
-            className="hidden md:flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            title="Xuất / Khôi phục file .json (cầu nối chuyển dữ liệu giữa Lưu tại máy và Kho Online)"
           >
             <HardDrive className="w-3.5 h-3.5 text-slate-500" />
-            Sao lưu / Khôi phục
+            <span className="hidden xl:inline">Sao lưu .json</span>
           </button>
 
           <button
             type="button"
+            onClick={() => {
+              setDriveModalMode('BROWSE');
+              setDriveModalOpen(true);
+            }}
+            className="hidden sm:flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium text-emerald-800 border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            title="Mở Google Drive để chọn file sao kê/hóa đơn hoặc sao lưu .json"
+          >
+            <FolderOpen className="w-3.5 h-3.5 text-emerald-700" />
+            <span className="hidden xl:inline">Drive</span>
+          </button>
+
+          {/* Dual-Mode Auth & Workspace Controls */}
+          {isCloud ? (
+            <>
+              <button
+                type="button"
+                disabled={syncingCloud}
+                onClick={() => void handleManualCloudRefresh()}
+                className="flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium text-blue-800 border border-blue-200 bg-blue-50 hover:bg-blue-100 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                title="Tải dữ liệu mới nhất từ Firebase Firestore"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingCloud ? 'animate-spin' : ''}`} />
+                <span className="hidden lg:inline">Đồng bộ mới nhất</span>
+              </button>
+
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setAllowedUsersOpen(true)}
+                  className="flex items-center gap-1.5 h-8 px-2.5 text-xs font-semibold text-indigo-800 border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  title="Quản lý danh sách Gmail được cấp quyền truy cập Kho Online"
+                >
+                  <Shield className="w-3.5 h-3.5 text-indigo-700" />
+                  <span className="hidden lg:inline">Quản lý Gmail</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void signOutToLocal()}
+                className="flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium text-slate-700 border border-slate-300 bg-white hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                title={`Đang đăng nhập: ${user?.email || ''}. Bấm để đăng xuất và quay về Lưu tại máy`}
+              >
+                {user?.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt={user.displayName || 'Gmail'}
+                    className="w-4 h-4 rounded-full object-cover"
+                  />
+                ) : (
+                  <LogOut className="w-3.5 h-3.5 text-slate-600" />
+                )}
+                <span className="hidden md:inline max-w-[130px] truncate text-[11px] text-slate-600">
+                  {user?.email}
+                </span>
+                <span className="text-slate-300 hidden md:inline">·</span>
+                <span className="font-semibold text-slate-800">Về lưu tại máy</span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void signInOnline()}
+              disabled={isSigningIn}
+              className="flex items-center gap-1.5 h-8 px-3 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              title="Đăng nhập bằng Gmail đã được cấp quyền để dùng Kho Online chung (Project Bank)"
+            >
+              <Cloud className="w-3.5 h-3.5" />
+              <span>{isSigningIn ? 'Đang đăng nhập...' : 'Đăng nhập Online (Gmail)'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
             onClick={() => setAppearanceOpen(true)}
-            className="flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
             title="Tùy chỉnh màu nền, phông chữ, cỡ chữ và logo thương hiệu riêng"
           >
             <Palette className="w-3.5 h-3.5 text-slate-500" />
-            <span className="hidden lg:inline">Giao diện</span>
+            <span className="hidden 2xl:inline">Giao diện</span>
           </button>
 
           <button
             type="button"
             onClick={() => setGuideOpen(true)}
-            className="flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
             title="Xem & tải tài liệu hướng dẫn sử dụng"
           >
             <BookOpen className="w-3.5 h-3.5 text-slate-500" />
-            <span className="hidden lg:inline">Hướng dẫn</span>
+            <span className="hidden 2xl:inline">Hướng dẫn</span>
           </button>
         </div>
       </header>
 
-      {/* Periodic Backup Reminder Banner (when >= 5 local changes since last backup) */}
-      {unsavedChanges >= 5 && (
+      {/* Periodic Backup Reminder Banner (LOCAL mode only, when >= 5 local changes since last backup) */}
+      {!isCloud && unsavedChanges >= 5 && (
         <div className="bg-amber-50 border-b border-amber-200 px-4 lg:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
@@ -667,33 +858,41 @@ export default function App() {
       <main className="flex-1 p-4 lg:p-6">
         {dbError && (
           <div className="max-w-3xl mx-auto mb-4 p-4 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800 flex flex-wrap items-center justify-between gap-3">
-            <span>Lỗi cơ sở dữ liệu cục bộ (IndexedDB): {dbError}</span>
+            <span>
+              Lỗi cơ sở dữ liệu ({isCloud ? workspaceName : 'IndexedDB cục bộ'}): {dbError}
+            </span>
             <button
               type="button"
               onClick={() => void refreshAllFromDb()}
               className="h-8 px-3 font-semibold text-white bg-red-600 hover:bg-red-700 rounded-md"
             >
-              Thử mở lại
+              Thử tải lại
             </button>
           </div>
         )}
         {loading ? (
           <div className="max-w-5xl mx-auto py-16 text-center text-sm text-slate-500">
-            Đang nạp dữ liệu cục bộ từ IndexedDB...
+            {isCloud
+              ? `Đang nạp dữ liệu từ ${workspaceName} (Firebase Firestore)...`
+              : 'Đang nạp dữ liệu cục bộ từ IndexedDB...'}
           </div>
         ) : !activeCompany ? (
           /* Empty state when no company exists yet */
           <div className="max-w-3xl mx-auto my-8 bg-white border border-slate-200 rounded-xl p-8 space-y-6">
             <div className="space-y-2">
               <div className="flex items-center gap-2 text-xs font-medium text-blue-700">
-                <Database className="w-4 h-4" />
-                <span>Lưu trữ cục bộ IndexedDB · Bảo mật tuyệt đối 100% trên trình duyệt</span>
+                {isCloud ? <Cloud className="w-4 h-4" /> : <Database className="w-4 h-4" />}
+                <span>
+                  {isCloud
+                    ? `Online dùng chung (${workspaceName}) · Dữ liệu đồng bộ thời gian thực qua Firebase Firestore`
+                    : 'Lưu trữ cục bộ IndexedDB · Dùng ngay không cần đăng nhập · Hỗ trợ đăng nhập Online dùng chung'}
+                </span>
               </div>
               <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-                Đối chiếu Sao kê Ngân hàng &amp; Xuất Import MISA AMIS Đa Công Ty
+                Đối chiếu Sao kê Ngân hàng &amp; Xuất Import MISA AMIS / SME / Smart Pro
               </h1>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Quản lý riêng biệt từng doanh nghiệp dịch vụ kế toán, tự động nhận diện cấu trúc sao kê ngân hàng Việt Nam (VCB, ACB, BIDV, Sacombank, Techcombank, MB, VietinBank, VPBank), đối chiếu hóa đơn 3 tầng và xuất đủ 5 sheet chuẩn Import MISA AMIS.
+                Quản lý riêng biệt từng doanh nghiệp dịch vụ kế toán, tự động nhận diện cấu trúc sao kê ngân hàng Việt Nam (VCB, ACB, BIDV, Sacombank, Techcombank, MB, VietinBank, VPBank), đối chiếu hóa đơn 3 tầng và xuất file Excel chuẩn Import cho MISA AMIS, MISA SME và Smart Pro.
               </p>
             </div>
 
@@ -707,8 +906,8 @@ export default function App() {
                 <div>Phân loại phí/thuế/lương, khớp 1-1 chính xác và gợi ý tổ hợp thanh toán gộp 1-nhiều.</div>
               </div>
               <div>
-                <div className="font-semibold text-slate-900 mb-1">03. 3 Chốt kiểm soát</div>
-                <div>Kiểm tra số dư PDF, bắt buộc mã 131/331/141 và cảnh báo rủi ro khấu trừ thuế GTGT.</div>
+                <div className="font-semibold text-slate-900 mb-1">03. 2 Luồng linh hoạt</div>
+                <div>Dùng ngay tại máy (IndexedDB) hoặc đăng nhập Gmail để làm việc chung Online.</div>
               </div>
             </div>
 
@@ -761,7 +960,7 @@ export default function App() {
               await loadCompanySubData(activeCompany.id, acc.id);
             }}
             onPartnersUpdated={async () => {
-              const pts = await partnerRepo.listByCompany(activeCompany.id);
+              const pts = await repos.partnerRepo.listByCompany(activeCompany.id);
               setPartners(pts);
             }}
             onStatementFileLoaded={(data) => setStatementFile(data)}
@@ -769,6 +968,7 @@ export default function App() {
             onKeywordConfigsChange={handleKeywordConfigsChange}
             onProceedToMapping={() => setStage('MAP_COLUMNS')}
             onLoadSampleSession={() => handleCreateSampleCompanyAndRun(false)}
+            onOpenDrivePicker={handleOpenDrivePicker}
           />
         ) : stage === 'MAP_COLUMNS' && selectedBankAccount && statementFile ? (
           <ColumnMapper
@@ -819,9 +1019,32 @@ export default function App() {
 
       <BackupRestoreModal
         isOpen={backupOpen}
+        companies={companies}
         activeCompany={activeCompany}
         onClose={() => setBackupOpen(false)}
         onRestored={async () => {
+          await refreshAllFromDb();
+        }}
+        onOpenGoogleDrive={() => {
+          setDriveModalMode('BROWSE');
+          setDriveModalOpen(true);
+        }}
+      />
+
+      <AllowedUsersModal
+        isOpen={allowedUsersOpen}
+        onClose={() => setAllowedUsersOpen(false)}
+      />
+
+      <GoogleDriveModal
+        isOpen={driveModalOpen}
+        mode={driveModalMode}
+        activeCompany={activeCompany}
+        hasDriveToken={Boolean(driveToken)}
+        onRequireReAuth={connectGoogleDrive}
+        onClose={() => setDriveModalOpen(false)}
+        onSpreadsheetPicked={handleSpreadsheetPickedFromDrive}
+        onRestoredFromDrive={async () => {
           await refreshAllFromDb();
         }}
       />
@@ -836,7 +1059,7 @@ export default function App() {
         onClose={() => setRulesModalOpen(false)}
         onRulesChanged={async () => {
           if (!activeCompany) return;
-          const updated = await ruleRepo.listByCompany(activeCompany.id);
+          const updated = await repos.ruleRepo.listByCompany(activeCompany.id);
           setRules(updated);
         }}
       />
@@ -850,6 +1073,8 @@ export default function App() {
           newSessionPartners={newSessionPartners}
           validation={validation}
           autoMatchRate={autoMatchRate}
+          hasDriveToken={Boolean(driveToken)}
+          onRequireDriveReAuth={connectGoogleDrive}
           onClose={() => setExportModalOpen(false)}
           onAfterCounterUpdated={async () => {
             await loadCompanySubData(activeCompany.id, selectedBankAccount.id);
@@ -865,6 +1090,9 @@ export default function App() {
       />
 
       <UserGuideModal isOpen={guideOpen} onClose={() => setGuideOpen(false)} />
+
+      {/* Unauthorized Gmail & Firebase .env Config Guide Dialogs */}
+      <OnlineStatusDialogs />
     </div>
   );
 }

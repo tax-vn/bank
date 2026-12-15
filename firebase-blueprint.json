@@ -1,0 +1,375 @@
+{
+  "entities": {
+    "AllowedUser": {
+      "title": "AllowedUser",
+      "description": "Authorized Gmail account permitted to access the shared Online Bank workspace.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 128,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "member"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "addedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "displayName", "role", "active", "addedBy", "createdAt", "updatedAt"]
+    },
+    "CompanyRecord": {
+      "title": "CompanyRecord",
+      "description": "Accounting client company stored in the shared Online Bank workspace.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mst": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "tenCongTy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "tenVietTat": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "cheDoKeToan": {
+          "type": "string",
+          "enum": ["TT99", "TT200", "TT133"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "mst", "tenCongTy", "tenVietTat", "cheDoKeToan", "createdAt", "updatedAt"]
+    },
+    "BankAccountRecord": {
+      "title": "BankAccountRecord",
+      "description": "Bank account, voucher sequence counters, and saved statement column mapping for a company.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "companyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "soTaiKhoan": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "tenNganHang": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "loaiTien": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "tyGiaMacDinh": {
+          "type": "number"
+        },
+        "tienToBaoCo": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "soTiepTheoBaoCo": {
+          "type": "number"
+        },
+        "tienToBaoNo": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "soTiepTheoBaoNo": {
+          "type": "number"
+        },
+        "soTiepTheoPhieuThu": {
+          "type": "number"
+        },
+        "soTiepTheoPhieuChi": {
+          "type": "number"
+        },
+        "phuongThucThanhToanMacDinh": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "columnMappingConfig": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "companyId",
+        "soTaiKhoan",
+        "tenNganHang",
+        "loaiTien",
+        "tyGiaMacDinh",
+        "tienToBaoCo",
+        "soTiepTheoBaoCo",
+        "tienToBaoNo",
+        "soTiepTheoBaoNo",
+        "phuongThucThanhToanMacDinh",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PartnerRecord": {
+      "title": "PartnerRecord",
+      "description": "Customer/supplier master record (DM_DoiTuong) scoped to a company.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "companyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "maDoiTuong": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "mst": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "tenDoiTuong": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "loai": {
+          "type": "string",
+          "enum": ["KH", "NCC", "KH_NCC"]
+        },
+        "diaChi": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "dienThoai": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "nhomKhNcc": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "companyId",
+        "maDoiTuong",
+        "mst",
+        "tenDoiTuong",
+        "loai",
+        "diaChi",
+        "dienThoai",
+        "nhomKhNcc",
+        "updatedAt"
+      ]
+    },
+    "MappingRuleRecord": {
+      "title": "MappingRuleRecord",
+      "description": "Company-specific keyword or counterparty bank account mapping rule.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "companyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pattern": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "matchType": {
+          "type": "string",
+          "enum": ["KEYWORD", "COUNTERPARTY_STK"]
+        },
+        "maDoiTuong": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "tkNoGoiY": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "tkCoGoiY": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "companyId",
+        "pattern",
+        "matchType",
+        "maDoiTuong",
+        "tkNoGoiY",
+        "tkCoGoiY",
+        "updatedAt"
+      ]
+    },
+    "ReconciliationLogRecord": {
+      "title": "ReconciliationLogRecord",
+      "description": "Append-only reconciliation period summary log scoped to a company.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "companyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bankAccountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kyDoiChieu": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "soDuDauKy": {
+          "type": "number"
+        },
+        "soDuCuoiKy": {
+          "type": "number"
+        },
+        "tongDong": {
+          "type": "number"
+        },
+        "tyLeKhop": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "companyId",
+        "bankAccountId",
+        "kyDoiChieu",
+        "soDuDauKy",
+        "soDuCuoiKy",
+        "tongDong",
+        "tyLeKhop",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/allowedUsers/{emailLower}": {
+      "schema": { "$ref": "#/entities/AllowedUser" },
+      "description": "Authorized Gmail accounts and RBAC roles (admin/member) for the shared Online Bank workspace."
+    },
+    "/companies/{companyId}": {
+      "schema": { "$ref": "#/entities/CompanyRecord" },
+      "description": "Shared company profiles accessible only to active allowedUsers."
+    },
+    "/companies/{companyId}/bankAccounts/{bankAccountId}": {
+      "schema": { "$ref": "#/entities/BankAccountRecord" },
+      "description": "Bank accounts, voucher counters, and statement column mappings belonging to a company."
+    },
+    "/companies/{companyId}/partners/{partnerId}": {
+      "schema": { "$ref": "#/entities/PartnerRecord" },
+      "description": "Customer/supplier master records belonging to a company."
+    },
+    "/companies/{companyId}/mappingRules/{ruleId}": {
+      "schema": { "$ref": "#/entities/MappingRuleRecord" },
+      "description": "Partner/account keyword and counterparty STK mapping rules belonging to a company."
+    },
+    "/companies/{companyId}/reconciliationLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ReconciliationLogRecord" },
+      "description": "Append-only reconciliation period logs belonging to a company."
+    }
+  }
+}

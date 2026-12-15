@@ -1,10 +1,8 @@
 import * as XLSX from 'xlsx';
 import type { BankAccount, Company, InvoiceRecord, ParsedStatementRow } from '../../types';
-import { companyRepo } from './companyRepo';
-import { bankAccountRepo } from './bankAccountRepo';
-import { partnerRepo } from './partnerRepo';
-import { ruleRepo } from './ruleRepo';
-import { generateId } from './db';
+import type { IStorageRepositories } from './interfaces';
+import { localRepositories } from './local';
+import { generateId } from './local/db';
 import { parseFlexibleDate } from '../../utils/normalizeVN';
 
 export interface SampleSessionBundle {
@@ -209,7 +207,10 @@ export function buildSamplePartnerRawRows(): unknown[][] {
   ];
 }
 
-export async function createSampleCompanyAndData(): Promise<SampleSessionBundle> {
+export async function createSampleCompanyAndData(
+  repos: IStorageRepositories = localRepositories
+): Promise<SampleSessionBundle> {
+  const { companyRepo, bankAccountRepo, partnerRepo, ruleRepo } = repos;
   const sampleMst = '0109283746';
   let company = await companyRepo.getByMst(sampleMst);
 

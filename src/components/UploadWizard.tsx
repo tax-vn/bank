@@ -4,14 +4,14 @@ import {
   CreditCard,
   Download,
   FileSpreadsheet,
+  FolderOpen,
   Plus,
   Settings2,
   Upload,
   Users,
 } from 'lucide-react';
 import type { BankAccount, Company, KeywordCategoryConfig } from '../types';
-import { bankAccountRepo } from '../services/storage/bankAccountRepo';
-import { partnerRepo } from '../services/storage/partnerRepo';
+import { useStorage } from '../contexts/StorageContext';
 import {
   parsePartnerListFromRows,
   readExcelOrCsvFile,
@@ -36,6 +36,7 @@ interface UploadWizardProps {
   onKeywordConfigsChange: (next: KeywordCategoryConfig[]) => void;
   onProceedToMapping: () => void;
   onLoadSampleSession: () => Promise<void>;
+  onOpenDrivePicker?: (target: 'STATEMENT' | 'INVOICE' | 'PARTNER') => void;
 }
 
 export function UploadWizard({
@@ -55,7 +56,13 @@ export function UploadWizard({
   onKeywordConfigsChange,
   onProceedToMapping,
   onLoadSampleSession,
+  onOpenDrivePicker,
 }: UploadWizardProps) {
+  const {
+    storageMode,
+    workspaceName,
+    repos: { bankAccountRepo, partnerRepo },
+  } = useStorage();
   const [showQuickBankForm, setShowQuickBankForm] = useState(false);
   const [quickStk, setQuickStk] = useState('');
   const [quickBankName, setQuickBankName] = useState('');
@@ -117,7 +124,9 @@ export function UploadWizard({
             : await partnerRepo.bulkUpsert(company.id, parsed);
         await onPartnersUpdated();
         setStatusMsg(
-          `Đã đồng bộ ${count} đối tượng (${partnerImportMode === 'REPLACE' ? 'Thay thế' : 'Bổ sung'}) vào IndexedDB.`
+          `Đã đồng bộ ${count} đối tượng (${partnerImportMode === 'REPLACE' ? 'Thay thế' : 'Bổ sung'}) vào ${
+            storageMode === 'CLOUD' ? workspaceName : 'IndexedDB cục bộ'
+          }.`
         );
       }
     } catch (err) {
@@ -141,7 +150,7 @@ export function UploadWizard({
             Công ty <span className="font-semibold text-slate-800">{company.tenCongTy}</span>
             {' · '}MST <span className="font-mono tabular-nums">{company.mst}</span>
             {' · '}Chế độ {company.cheDoKeToan}
-            {' · '}{partnerCount} đối tượng &amp; {ruleCount} quy tắc đã lưu trên máy
+            {' · '}{partnerCount} đối tượng &amp; {ruleCount} quy tắc ({storageMode === 'CLOUD' ? workspaceName : 'trên máy'})
           </p>
         </div>
 
@@ -302,35 +311,47 @@ export function UploadWizard({
             className="hidden"
           />
 
-          <button
-            type="button"
-            onClick={() => stmtInputRef.current?.click()}
-            className={`w-full p-6 border-2 border-dashed rounded-lg text-center transition-colors ${
-              statementFile
-                ? 'border-emerald-300 bg-emerald-50/40'
-                : 'border-slate-300 hover:border-blue-500 hover:bg-slate-50'
-            }`}
-          >
-            {statementFile ? (
-              <div className="space-y-1">
-                <CheckCircle2 className="w-6 h-6 text-emerald-600 mx-auto" />
-                <div className="text-xs font-semibold text-slate-900">{statementFile.fileName}</div>
-                <div className="text-[11px] text-slate-500">
-                  Sheet &ldquo;{statementFile.selectedSheet}&rdquo; · {statementFile.rows.length} dòng thô · Bấm để chọn file khác
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => stmtInputRef.current?.click()}
+              className={`w-full p-6 border-2 border-dashed rounded-lg text-center transition-colors ${
+                statementFile
+                  ? 'border-emerald-300 bg-emerald-50/40'
+                  : 'border-slate-300 hover:border-blue-500 hover:bg-slate-50'
+              }`}
+            >
+              {statementFile ? (
+                <div className="space-y-1">
+                  <CheckCircle2 className="w-6 h-6 text-emerald-600 mx-auto" />
+                  <div className="text-xs font-semibold text-slate-900">{statementFile.fileName}</div>
+                  <div className="text-[11px] text-slate-500">
+                    Sheet &ldquo;{statementFile.selectedSheet}&rdquo; · {statementFile.rows.length} dòng thô · Bấm để chọn file khác
+                  </div>
                 </div>
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                <FileSpreadsheet className="w-7 h-7 text-slate-400 mx-auto" />
-                <div className="text-xs font-semibold text-slate-800">
-                  Chọn file Sao kê Ngân hàng (.xlsx, .xls, .csv)
+              ) : (
+                <div className="space-y-1.5">
+                  <FileSpreadsheet className="w-7 h-7 text-slate-400 mx-auto" />
+                  <div className="text-xs font-semibold text-slate-800">
+                    Chọn file Sao kê Ngân hàng (.xlsx, .xls, .csv)
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    Xử lý 100% cục bộ bằng SheetJS ngay trên trình duyệt
+                  </div>
                 </div>
-                <div className="text-[11px] text-slate-400">
-                  Xử lý 100% cục bộ bằng SheetJS ngay trên trình duyệt
-                </div>
-              </div>
+              )}
+            </button>
+            {onOpenDrivePicker && (
+              <button
+                type="button"
+                onClick={() => onOpenDrivePicker('STATEMENT')}
+                className="w-full inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                Chọn File Sao kê từ Google Drive
+              </button>
             )}
-          </button>
+          </div>
         </div>
 
         {/* Invoices Upload */}
@@ -392,15 +413,27 @@ export function UploadWizard({
                 </div>
               )}
             </button>
-            {invoiceFile && (
-              <button
-                type="button"
-                onClick={() => onInvoiceFileLoaded(null)}
-                className="text-[11px] text-slate-500 hover:text-red-600"
-              >
-                Gỡ file hóa đơn này
-              </button>
-            )}
+            <div className="flex items-center justify-between gap-2">
+              {onOpenDrivePicker && (
+                <button
+                  type="button"
+                  onClick={() => onOpenDrivePicker('INVOICE')}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  Chọn Bảng kê HĐ từ Google Drive
+                </button>
+              )}
+              {invoiceFile && (
+                <button
+                  type="button"
+                  onClick={() => onInvoiceFileLoaded(null)}
+                  className="text-[11px] text-slate-500 hover:text-red-600 whitespace-nowrap px-2"
+                >
+                  Gỡ file hóa đơn này
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </section>
@@ -458,6 +491,16 @@ export function UploadWizard({
             >
               Cập nhật nhanh DM_DoiTuong
             </button>
+            {onOpenDrivePicker && (
+              <button
+                type="button"
+                onClick={() => onOpenDrivePicker('PARTNER')}
+                className="inline-flex items-center gap-1 h-8 px-3 text-xs font-medium text-emerald-800 border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 rounded-md whitespace-nowrap shrink-0"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                Nạp DM từ Drive
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowKeywordEditor((v) => !v)}

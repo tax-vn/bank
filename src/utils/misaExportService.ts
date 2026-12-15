@@ -8,6 +8,11 @@ import type {
 } from '../types';
 import { isOrganizationMst } from './normalizeVN';
 
+export interface GeneratedWorkbookFile {
+  fileName: string;
+  blob: Blob;
+}
+
 export interface MisaExportResult {
   nextBaoCoNumber: number;
   nextBaoNoNumber: number;
@@ -16,6 +21,7 @@ export interface MisaExportResult {
   newCustomerCount: number;
   newVendorCount: number;
   downloadedFiles: string[];
+  generatedFiles: GeneratedWorkbookFile[];
 }
 
 function formatVoucherNo(prefix: string, seq: number): string {
@@ -174,16 +180,26 @@ function writeWorkbookOrSeparateFiles(
   sheets: { name: string; ws: XLSX.WorkSheet; count: number; optionalEmpty?: boolean }[],
   exportMode: 'COMBINED' | 'SEPARATE',
   combinedFileName: string,
-  suffix: string
-): string[] {
+  suffix: string,
+  skipBrowserDownload = false
+): { downloadedFiles: string[]; generatedFiles: GeneratedWorkbookFile[] } {
   const downloadedFiles: string[] = [];
+  const generatedFiles: GeneratedWorkbookFile[] = [];
+  const xlsxMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
   if (exportMode === 'COMBINED') {
     const wb = XLSX.utils.book_new();
     for (const s of sheets) {
       XLSX.utils.book_append_sheet(wb, s.ws, s.name);
     }
-    XLSX.writeFile(wb, combinedFileName);
+    const buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    generatedFiles.push({
+      fileName: combinedFileName,
+      blob: new Blob([buf], { type: xlsxMime }),
+    });
+    if (!skipBrowserDownload) {
+      XLSX.writeFile(wb, combinedFileName);
+    }
     downloadedFiles.push(combinedFileName);
   } else {
     for (const s of sheets) {
@@ -191,12 +207,19 @@ function writeWorkbookOrSeparateFiles(
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, s.ws, s.name);
       const fileName = `${s.name}_${suffix}.xlsx`;
-      XLSX.writeFile(wb, fileName);
+      const buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+      generatedFiles.push({
+        fileName,
+        blob: new Blob([buf], { type: xlsxMime }),
+      });
+      if (!skipBrowserDownload) {
+        XLSX.writeFile(wb, fileName);
+      }
       downloadedFiles.push(fileName);
     }
   }
 
-  return downloadedFiles;
+  return { downloadedFiles, generatedFiles };
 }
 
 export function exportAccountingWorkbooks(params: {
@@ -205,8 +228,9 @@ export function exportAccountingWorkbooks(params: {
   newSessionPartners: Partner[];
   config: MisaExportConfig;
   validation: ValidationSummary;
+  skipBrowserDownload?: boolean;
 }): MisaExportResult {
-  const { company, rows, newSessionPartners, config, validation } = params;
+  const { company, rows, newSessionPartners, config, validation, skipBrowserDownload = false } = params;
   const target = config.softwareTarget || 'MISA_AMIS';
 
   const tyGia = Number(config.tyGia) || 1;
@@ -425,7 +449,7 @@ export function exportAccountingWorkbooks(params: {
       [20, 16, 16, 16, 18, 22, 16, 32, 28, 18, 22, 40, 10, 10, 40, 10, 10, 16, 16, 18, 14]
     );
 
-    const downloadedFiles = writeWorkbookOrSeparateFiles(
+    const { downloadedFiles, generatedFiles } = writeWorkbookOrSeparateFiles(
       [
         { name: 'MISA_DM_KhachHang', ws: wsKh, count: khRows.length, optionalEmpty: true },
         { name: 'MISA_DM_NhaCungCap', ws: wsNcc, count: nccRows.length, optionalEmpty: true },
@@ -435,7 +459,8 @@ export function exportAccountingWorkbooks(params: {
       ],
       config.exportMode,
       `MISA_AMIS_${suffix}.xlsx`,
-      suffix
+      suffix,
+      skipBrowserDownload
     );
 
     return {
@@ -446,6 +471,7 @@ export function exportAccountingWorkbooks(params: {
       newCustomerCount: khRows.length,
       newVendorCount: nccRows.length,
       downloadedFiles,
+      generatedFiles,
     };
   }
 
@@ -635,7 +661,7 @@ export function exportAccountingWorkbooks(params: {
       [16, 20, 16, 16, 16, 18, 22, 16, 32, 28, 18, 22, 40, 10, 10, 40, 10, 10, 16, 16, 16, 14]
     );
 
-    const downloadedFiles = writeWorkbookOrSeparateFiles(
+    const { downloadedFiles, generatedFiles } = writeWorkbookOrSeparateFiles(
       [
         { name: 'SME_DM_KhachHang', ws: wsSmeKh, count: smeKhRows.length, optionalEmpty: true },
         { name: 'SME_DM_NhaCungCap', ws: wsSmeNcc, count: smeNccRows.length, optionalEmpty: true },
@@ -645,7 +671,8 @@ export function exportAccountingWorkbooks(params: {
       ],
       config.exportMode,
       `MISA_SME_${suffix}.xlsx`,
-      suffix
+      suffix,
+      skipBrowserDownload
     );
 
     return {
@@ -656,6 +683,7 @@ export function exportAccountingWorkbooks(params: {
       newCustomerCount: smeKhRows.length,
       newVendorCount: smeNccRows.length,
       downloadedFiles,
+      generatedFiles,
     };
   }
 
@@ -768,7 +796,7 @@ export function exportAccountingWorkbooks(params: {
     [16, 36, 16, 36, 15, 12, 14, 18]
   );
 
-  const downloadedFiles = writeWorkbookOrSeparateFiles(
+  const { downloadedFiles, generatedFiles } = writeWorkbookOrSeparateFiles(
     [
       { name: 'SMARTPRO_DMDT_MOI', ws: wsSpDmdt, count: spDmdtRows.length, optionalEmpty: true },
       { name: 'SMARTPRO_CHUNG_TU_GOC', ws: wsSpAll, count: spAllRows.length },
@@ -778,7 +806,8 @@ export function exportAccountingWorkbooks(params: {
     ],
     config.exportMode,
     `SMARTPRO_${suffix}.xlsx`,
-    suffix
+    suffix,
+    skipBrowserDownload
   );
 
   return {
@@ -789,6 +818,7 @@ export function exportAccountingWorkbooks(params: {
     newCustomerCount: khNewPartners.length,
     newVendorCount: nccNewPartners.length,
     downloadedFiles,
+    generatedFiles,
   };
 }
 
