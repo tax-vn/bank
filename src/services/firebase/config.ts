@@ -98,8 +98,11 @@ export const resolvedFirebaseConfig: ResolvedFirebaseConfig | null = hasEnvFireb
     }
   : null;
 
+const rawWorkspaceName = cleanEnv(import.meta.env.VITE_WORKSPACE_NAME);
 export const WORKSPACE_NAME: string =
-  cleanEnv(import.meta.env.VITE_WORKSPACE_NAME) || 'Kho Online Bank';
+  !rawWorkspaceName || rawWorkspaceName === 'Kho Online Bank'
+    ? 'Kho Online'
+    : rawWorkspaceName;
 
 const DEFAULT_FALLBACK_ADMIN_EMAIL = 'thongbao.khaithue@gmail.com';
 

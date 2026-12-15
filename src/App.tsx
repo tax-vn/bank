@@ -741,29 +741,19 @@ export default function App() {
 
           {/* Active Storage Mode Indicator */}
           {isCloud ? (
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setFirebaseDataOpen(true)}
-                className="hidden lg:flex items-center gap-1.5 h-8 px-2 text-[11px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap shrink-0 transition-colors"
-                title={`Đang kết nối Firebase Cloud Firestore (${user?.email || ''}). Bấm để xem thống kê & dữ liệu Firebase`}
-              >
-                <Cloud className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                <span className="hidden 2xl:inline max-w-[135px] truncate">
-                  Online: {workspaceName}
-                </span>
-                <span className="2xl:hidden">Online</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setFirebaseDataOpen(true)}
-                className="flex items-center gap-1 h-8 px-2 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg whitespace-nowrap shrink-0 transition-colors"
-                title="Xem thống kê dung lượng, phân bổ công ty và tra cứu/dọn dẹp dữ liệu trên Firebase"
-              >
-                <BarChart3 className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                <span className="hidden md:inline">Dữ liệu Firebase</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setFirebaseDataOpen(true)}
+              className="flex items-center gap-1.5 h-8 px-2.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 hover:border-emerald-300 rounded-lg whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              title="Bấm để xem thống kê dung lượng & quản lý dữ liệu Firebase"
+            >
+              <Cloud className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+              <span className="hidden sm:inline max-w-[155px] truncate">
+                Online: {workspaceName}
+              </span>
+              <span className="sm:hidden">Online</span>
+              <BarChart3 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            </button>
           ) : (
             <div
               className="hidden lg:flex items-center gap-1.5 h-8 px-2 text-[11px] font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded-lg whitespace-nowrap shrink-0"

@@ -451,10 +451,10 @@ export function UserGuideModal({ isOpen, onClose }: UserGuideModalProps) {
 
                   <div className="p-3.5 border border-teal-200 bg-teal-50/40 rounded-lg space-y-1.5">
                     <div className="font-semibold text-teal-900">
-                      3. Xem &amp; Dọn dẹp Kho Dữ liệu Firebase (Nút “Dữ liệu Firebase”)
+                      3. Xem &amp; Dọn dẹp Kho Dữ liệu Firebase (Bấm trực tiếp nhãn “Online: Kho Online”)
                     </div>
                     <p className="text-teal-950/80">
-                      Hiển thị trên thanh tiêu đề khi đang ở chế độ Online (hoặc bấm trực tiếp vào nhãn <em>Online</em>), gồm 2 Tab chuyên sâu:
+                      Khi đang ở chế độ Online, bấm trực tiếp vào nhãn <strong>Online: Kho Online</strong> (có biểu tượng biểu đồ) trên thanh tiêu đề để mở hộp thoại gồm 2 Tab chuyên sâu:
                     </p>
                     <ul className="list-disc pl-5 space-y-1 text-teal-950/80">
                       <li>
