@@ -838,57 +838,57 @@ export function ReconciliationTable({
           <table className="w-full text-left border-collapse text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 z-10 text-slate-600">
               <tr>
-                <th className="py-2.5 px-2.5 font-semibold w-10 text-center align-top">#</th>
-                <th className="py-2.5 px-2.5 font-semibold whitespace-nowrap align-top">Ngày GD</th>
-                <th className="py-2 px-2.5 font-semibold min-w-[280px] align-top">
-                  <div className="flex items-center justify-between gap-2">
-                    <span>Diễn giải (Sửa trực tiếp)</span>
+                <th className="py-2 px-2.5 font-semibold w-10 text-center align-middle">#</th>
+                <th className="py-2 px-2.5 font-semibold whitespace-nowrap align-middle">Ngày GD</th>
+                <th className="py-2 px-2.5 font-semibold min-w-[340px] align-middle">
+                  <div className="flex items-center gap-2">
+                    <span className="whitespace-nowrap shrink-0">Diễn giải (Sửa trực tiếp)</span>
+                    <div className="relative flex-1 min-w-[150px] font-normal">
+                      <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={descFilter}
+                        onChange={(e) => setDescFilter(e.target.value)}
+                        placeholder="Lọc ký tự diễn giải..."
+                        className={`w-full h-7 pl-6 pr-6 text-[11px] rounded-md border focus:outline-none focus:border-blue-600 transition-colors ${
+                          descFilter.trim()
+                            ? 'border-blue-500 bg-blue-50/50 text-slate-900 font-medium'
+                            : 'border-slate-200 bg-white text-slate-800'
+                        }`}
+                      />
+                      {descFilter && (
+                        <button
+                          type="button"
+                          onClick={() => setDescFilter('')}
+                          title="Xóa bộ lọc diễn giải"
+                          aria-label="Xóa bộ lọc diễn giải"
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 rounded"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
                     {descFilter.trim() && (
-                      <span className="text-[10px] font-mono font-semibold text-blue-700 bg-blue-100/80 px-1.5 py-0.5 rounded">
-                        {filteredRows.length} dòng
+                      <span className="text-[10px] font-mono font-semibold text-blue-700 bg-blue-100/80 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0">
+                        {filteredRows.length}
                       </span>
                     )}
                   </div>
-                  <div className="relative mt-1.5 font-normal">
-                    <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      value={descFilter}
-                      onChange={(e) => setDescFilter(e.target.value)}
-                      placeholder="Lọc ký tự diễn giải..."
-                      className={`w-full h-7 pl-6 pr-6 text-[11px] rounded-md border focus:outline-none focus:border-blue-600 transition-colors ${
-                        descFilter.trim()
-                          ? 'border-blue-500 bg-blue-50/50 text-slate-900 font-medium'
-                          : 'border-slate-200 bg-white text-slate-800'
-                      }`}
-                    />
-                    {descFilter && (
-                      <button
-                        type="button"
-                        onClick={() => setDescFilter('')}
-                        title="Xóa bộ lọc diễn giải"
-                        aria-label="Xóa bộ lọc diễn giải"
-                        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 rounded"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
                 </th>
-                <th className="py-2.5 px-2.5 font-semibold text-right whitespace-nowrap align-top">
+                <th className="py-2 px-2.5 font-semibold text-right whitespace-nowrap align-middle">
                   PS Nợ (Chi)
                 </th>
-                <th className="py-2.5 px-2.5 font-semibold text-right whitespace-nowrap align-top">
+                <th className="py-2 px-2.5 font-semibold text-right whitespace-nowrap align-middle">
                   PS Có (Thu)
                 </th>
-                <th className="py-2.5 px-2.5 font-semibold min-w-[190px] align-top">
+                <th className="py-2 px-2.5 font-semibold min-w-[190px] align-middle">
                   Đối chiếu Hóa đơn
                 </th>
-                <th className="py-2.5 px-2.5 font-semibold min-w-[280px] max-w-[360px] align-top">
+                <th className="py-2 px-2.5 font-semibold min-w-[280px] max-w-[360px] align-middle">
                   Mã &amp; Tên Đối tượng
                 </th>
-                <th className="py-2.5 px-2.5 font-semibold w-20 text-center align-top">TK Nợ</th>
-                <th className="py-2.5 px-2.5 font-semibold w-20 text-center align-top">TK Có</th>
+                <th className="py-2 px-2.5 font-semibold w-20 text-center align-middle">TK Nợ</th>
+                <th className="py-2 px-2.5 font-semibold w-20 text-center align-middle">TK Có</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
