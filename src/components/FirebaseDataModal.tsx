@@ -19,7 +19,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { Company, PartnerType } from '../types';
+import type { Company, Partner, PartnerType } from '../types';
+import { removeDiacritics } from '../utils/normalizeVN';
 import { useStorage } from '../contexts/StorageContext';
 import {
   cleanupCompanyCloudLogs,
@@ -318,19 +319,29 @@ export function FirebaseDataModal({
     });
   }, [companyDetails, partnerSearch, partnerTypeFilter]);
 
+  const partnerByCodeMap = useMemo(() => {
+    const map = new Map<string, Partner>();
+    if (!companyDetails) return map;
+    for (const p of companyDetails.partners) {
+      map.set(p.maDoiTuong.trim().toUpperCase(), p);
+    }
+    return map;
+  }, [companyDetails]);
+
   const filteredRules = useMemo(() => {
     if (!companyDetails) return [];
-    const q = ruleSearch.trim().toLowerCase();
+    const q = removeDiacritics(ruleSearch).trim().toLowerCase();
     return companyDetails.mappingRules.filter((r) => {
       if (!q) return true;
-      return (
-        r.pattern.toLowerCase().includes(q) ||
-        r.maDoiTuong.toLowerCase().includes(q) ||
-        (r.tkNoGoiY || '').toLowerCase().includes(q) ||
-        (r.tkCoGoiY || '').toLowerCase().includes(q)
-      );
+      const partner = partnerByCodeMap.get(r.maDoiTuong.trim().toUpperCase());
+      const hay = removeDiacritics(
+        `${r.pattern} ${r.maDoiTuong} ${partner?.tenDoiTuong || ''} ${r.tkNoGoiY || ''} ${
+          r.tkCoGoiY || ''
+        }`
+      ).toLowerCase();
+      return hay.includes(q);
     });
-  }, [companyDetails, ruleSearch]);
+  }, [companyDetails, ruleSearch, partnerByCodeMap]);
 
   const filteredLogs = useMemo(() => {
     if (!companyDetails) return [];
@@ -1344,7 +1355,7 @@ export function FirebaseDataModal({
                               type="text"
                               value={ruleSearch}
                               onChange={(e) => setRuleSearch(e.target.value)}
-                              placeholder="Tìm theo Từ khóa, STK, Mã ĐT, TK Nợ/Có..."
+                              placeholder="Tìm theo Từ khóa, STK, Mã ĐT, Tên ĐT, TK..."
                               className="w-full h-8 pl-8 pr-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
                             />
                           </div>
@@ -1396,6 +1407,9 @@ export function FirebaseDataModal({
                               <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
                                 Mã ĐT gán
                               </th>
+                              <th className="py-2.5 px-3 font-semibold min-w-[220px]">
+                                Tên đối tượng
+                              </th>
                               <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
                                 TK Nợ / Có gợi ý
                               </th>
@@ -1408,17 +1422,22 @@ export function FirebaseDataModal({
                           <tbody className="divide-y divide-slate-100">
                             {filteredRules.length === 0 ? (
                               <tr>
-                                <td colSpan={7} className="py-10 text-center text-slate-500">
+                                <td colSpan={8} className="py-10 text-center text-slate-500">
                                   Không có quy tắc tự học nào khớp điều kiện lọc.
                                 </td>
                               </tr>
                             ) : (
                               filteredRules.map((r) => {
                                 const checked = selectedRuleIds.has(r.id);
+                                const matchedPartner = partnerByCodeMap.get(
+                                  r.maDoiTuong.trim().toUpperCase()
+                                );
                                 return (
                                   <tr
                                     key={r.id}
-                                    className={checked ? 'bg-blue-50/50' : 'hover:bg-slate-50/70'}
+                                    className={`align-top ${
+                                      checked ? 'bg-blue-50/50' : 'hover:bg-slate-50/70'
+                                    }`}
                                   >
                                     <td className="py-2 px-3">
                                       <input
@@ -1435,7 +1454,7 @@ export function FirebaseDataModal({
                                         className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
                                       />
                                     </td>
-                                    <td className="py-2 px-3 font-mono font-medium text-slate-900 max-w-[260px] truncate">
+                                    <td className="py-2 px-3 font-mono font-medium text-slate-900 max-w-[220px] whitespace-normal break-words leading-snug">
                                       {r.pattern}
                                     </td>
                                     <td className="py-2 px-3 whitespace-nowrap">
@@ -1451,6 +1470,18 @@ export function FirebaseDataModal({
                                     </td>
                                     <td className="py-2 px-3 font-mono font-semibold text-blue-800 whitespace-nowrap">
                                       {r.maDoiTuong}
+                                    </td>
+                                    <td
+                                      className="py-2 px-3 min-w-[220px] max-w-[320px] whitespace-normal break-words leading-snug text-slate-800"
+                                      title={matchedPartner?.tenDoiTuong || ''}
+                                    >
+                                      {matchedPartner ? (
+                                        matchedPartner.tenDoiTuong
+                                      ) : (
+                                        <span className="text-slate-400 italic">
+                                          (Chưa có trong danh mục)
+                                        </span>
+                                      )}
                                     </td>
                                     <td className="py-2 px-3 font-mono text-slate-700 whitespace-nowrap">
                                       {r.tkNoGoiY || r.tkCoGoiY ? (
