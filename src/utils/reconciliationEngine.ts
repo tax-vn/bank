@@ -19,6 +19,7 @@ import {
 import {
   extractStatementMetadata,
   normalizeInvoiceNo,
+  validateKeywordRulePattern,
   type ExtractedStatementInfo,
 } from './invoiceExtractor';
 import { generateId } from '../services/storage/db';
@@ -620,7 +621,11 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
     );
     const hintUpper = normalizeTextUpper(extracted.counterpartyHint);
     const kwRules = rules
-      .filter((r) => r.matchType === 'KEYWORD')
+      .filter(
+        (r) =>
+          r.matchType === 'KEYWORD' &&
+          validateKeywordRulePattern(r.pattern, companyShortName, companyFullName).valid
+      )
       .sort((a, b) => b.pattern.length - a.pattern.length);
 
     for (const r of kwRules) {
@@ -1294,10 +1299,16 @@ export function confirmBatchMatchOnRow(
  */
 export function findSimilarRowsForPropagation(
   rows: ReconciledRow[],
-  sourceRow: ReconciledRow
+  sourceRow: ReconciledRow,
+  companyShortName?: string,
+  companyFullName?: string
 ): { hint: string; similarRowIds: string[] } {
   const hint = (sourceRow.counterpartyHint || '').trim().toUpperCase();
-  if (!hint || hint.length < 2) {
+  if (
+    !hint ||
+    hint.length < 2 ||
+    !validateKeywordRulePattern(hint, companyShortName, companyFullName).valid
+  ) {
     return { hint: '', similarRowIds: [] };
   }
 
@@ -1416,44 +1427,85 @@ export interface LearnedRuleCandidate {
 }
 
 /**
- * Trích xuất hàng loạt quy tắc ánh xạ từ các dòng đã khớp chuẩn Ưu tiên 1 (MST_INVOICE)
+ * Trích xuất hàng loạt quy tắc ánh xạ từ các dòng đã khớp chuẩn Ưu tiên 1 (MST_INVOICE).
+ * Bảo vệ nghiêm ngặt:
+ * 1) Loại bỏ hoàn toàn từ khóa chứa tên chính công ty mình (VD: MNP, MNP VIET NAM) hoặc mã GD ngân hàng (GD 6138...)
+ * 2) Chỉ dùng counterpartyHint nếu khớp tên đối tượng thật; ngược lại lấy tên lõi đối tượng sạch
+ * 3) Tự động loại bỏ từ khóa bị trùng chéo giữa >= 2 mã đối tượng khác nhau
  */
-export function extractBulkRuleCandidates(rows: ReconciledRow[]): LearnedRuleCandidate[] {
-  const candidates: LearnedRuleCandidate[] = [];
-  const seen = new Set<string>();
+export function extractBulkRuleCandidates(
+  rows: ReconciledRow[],
+  companyShortName?: string,
+  companyFullName?: string
+): LearnedRuleCandidate[] {
+  const stkCandidates = new Map<string, LearnedRuleCandidate>();
+  const kwCandidates = new Map<string, LearnedRuleCandidate>();
+  const kwPartnerCodes = new Map<string, Set<string>>();
 
   for (const row of rows) {
     if (row.partnerSource !== 'MST_INVOICE' || !row.maDoiTuong.trim()) continue;
+    const code = row.maDoiTuong.trim();
+    const codeUpper = code.toUpperCase();
 
-    // 1. If bank statement has counterpartyAccount, learn exact STK rule
+    // 1. Nếu sao kê có STK đối ứng rõ ràng -> ưu tiên học theo STK đối ứng (chính xác 100%)
     const stk = row.counterpartyAccount.trim();
     if (stk && stk.length >= 6) {
-      const key = `STK:${stk}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        candidates.push({
+      if (!stkCandidates.has(stk)) {
+        stkCandidates.set(stk, {
           pattern: stk,
           matchType: 'COUNTERPARTY_STK',
-          maDoiTuong: row.maDoiTuong.trim(),
+          maDoiTuong: code,
           tkNoGoiY: row.tkNo,
           tkCoGoiY: row.tkCo,
         });
       }
     }
 
-    // 2. Also learn distinctive counterpartyHint or normalized core name keyword
-    const core =
-      row.counterpartyHint && row.counterpartyHint.length >= 3
-        ? row.counterpartyHint
-        : normalizeCompanyName(row.tenDoiTuong || row.counterpartyName);
-    if (core && core.length >= 3) {
-      const key = `KW:${core}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        candidates.push({
-          pattern: core,
+    // 2. Chọn từ khóa sạch đại diện cho đối tượng (không bao giờ lấy tên công ty mình hay mã GD ngân hàng)
+    let chosenKeyword = '';
+    const rawHint = (row.counterpartyHint || '').trim();
+    if (
+      rawHint.length >= 3 &&
+      validateKeywordRulePattern(rawHint, companyShortName, companyFullName).valid &&
+      (!row.tenDoiTuong || calculateHintPartnerScore(rawHint, row.tenDoiTuong) >= 50)
+    ) {
+      chosenKeyword = rawHint;
+    }
+
+    if (!chosenKeyword) {
+      const fromBankName = normalizeCompanyName(row.counterpartyName || '');
+      if (
+        fromBankName.length >= 4 &&
+        validateKeywordRulePattern(fromBankName, companyShortName, companyFullName).valid
+      ) {
+        chosenKeyword = fromBankName;
+      }
+    }
+
+    if (!chosenKeyword) {
+      const fromPartnerName = normalizeCompanyName(row.tenDoiTuong || '');
+      if (
+        fromPartnerName.length >= 4 &&
+        validateKeywordRulePattern(fromPartnerName, companyShortName, companyFullName).valid
+      ) {
+        chosenKeyword = fromPartnerName;
+      }
+    }
+
+    if (chosenKeyword) {
+      const kwKey = chosenKeyword.toUpperCase();
+      let set = kwPartnerCodes.get(kwKey);
+      if (!set) {
+        set = new Set<string>();
+        kwPartnerCodes.set(kwKey, set);
+      }
+      set.add(codeUpper);
+
+      if (!kwCandidates.has(kwKey)) {
+        kwCandidates.set(kwKey, {
+          pattern: chosenKeyword,
           matchType: 'KEYWORD',
-          maDoiTuong: row.maDoiTuong.trim(),
+          maDoiTuong: code,
           tkNoGoiY: row.tkNo,
           tkCoGoiY: row.tkCo,
         });
@@ -1461,5 +1513,14 @@ export function extractBulkRuleCandidates(rows: ReconciledRow[]): LearnedRuleCan
     }
   }
 
-  return candidates;
+  const results: LearnedRuleCandidate[] = [...stkCandidates.values()];
+  for (const [kwKey, candidate] of kwCandidates.entries()) {
+    // Chỉ lưu từ khóa nếu trỏ duy nhất tới 1 mã đối tượng (tránh xung đột hàng loạt)
+    const mappedCodes = kwPartnerCodes.get(kwKey);
+    if (mappedCodes && mappedCodes.size === 1) {
+      results.push(candidate);
+    }
+  }
+
+  return results;
 }

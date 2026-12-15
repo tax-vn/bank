@@ -52,6 +52,10 @@ import {
   saveTier1KeywordConfigs,
 } from './utils/reconciliationEngine';
 import { normalizeCompanyName } from './utils/normalizeVN';
+import {
+  deriveSafeKeywordPattern,
+  validateKeywordRulePattern,
+} from './utils/invoiceExtractor';
 import { CompanySwitcher } from './components/CompanySwitcher';
 import { CompanyManagerModal, type ManagerTab } from './components/CompanyManagerModal';
 import { BackupRestoreModal } from './components/BackupRestoreModal';
@@ -542,16 +546,23 @@ export default function App() {
     );
 
     if (params.saveAsRule && params.rulePattern.trim()) {
-      await repos.ruleRepo.upsertRule({
-        companyId: activeCompany.id,
-        pattern: params.rulePattern.trim(),
-        matchType: params.ruleMatchType,
-        maDoiTuong: params.partner.maDoiTuong,
-        tkNoGoiY: targetRow?.tkNo,
-        tkCoGoiY: targetRow?.tkCo,
-      });
-      const updatedRules = await repos.ruleRepo.listByCompany(activeCompany.id);
-      setRules(updatedRules);
+      const cleanPattern = params.rulePattern.trim();
+      const canSave =
+        params.ruleMatchType === 'COUNTERPARTY_STK' ||
+        validateKeywordRulePattern(cleanPattern, activeCompany.tenVietTat, activeCompany.tenCongTy)
+          .valid;
+      if (canSave) {
+        await repos.ruleRepo.upsertRule({
+          companyId: activeCompany.id,
+          pattern: cleanPattern,
+          matchType: params.ruleMatchType,
+          maDoiTuong: params.partner.maDoiTuong,
+          tkNoGoiY: targetRow?.tkNo,
+          tkCoGoiY: targetRow?.tkCo,
+        });
+        const updatedRules = await repos.ruleRepo.listByCompany(activeCompany.id);
+        setRules(updatedRules);
+      }
     }
   };
 
@@ -616,10 +627,13 @@ export default function App() {
 
     if (params.saveAsRule && targetRow) {
       const stk = targetRow.counterpartyAccount.trim();
-      const core =
-        targetRow.counterpartyHint && targetRow.counterpartyHint.length >= 2
-          ? targetRow.counterpartyHint
-          : normalizeCompanyName(created.tenDoiTuong);
+      const core = deriveSafeKeywordPattern({
+        counterpartyHint: targetRow.counterpartyHint,
+        partnerName: created.tenDoiTuong,
+        counterpartyName: targetRow.counterpartyName,
+        companyShortName: activeCompany.tenVietTat,
+        companyFullName: activeCompany.tenCongTy,
+      });
       if (stk.length >= 6) {
         await repos.ruleRepo.upsertRule({
           companyId: activeCompany.id,
@@ -672,7 +686,14 @@ export default function App() {
       )
     );
 
-    if (params.hint.trim()) {
+    if (
+      params.hint.trim() &&
+      validateKeywordRulePattern(
+        params.hint.trim(),
+        activeCompany.tenVietTat,
+        activeCompany.tenCongTy
+      ).valid
+    ) {
       await repos.ruleRepo.upsertRule({
         companyId: activeCompany.id,
         pattern: params.hint.trim(),
@@ -688,7 +709,11 @@ export default function App() {
 
   const handleBulkLearnRules = async (): Promise<number> => {
     if (!activeCompany) return 0;
-    const candidates = extractBulkRuleCandidates(reconciledRows);
+    const candidates = extractBulkRuleCandidates(
+      reconciledRows,
+      activeCompany.tenVietTat,
+      activeCompany.tenCongTy
+    );
     if (candidates.length === 0) return 0;
     const savedCount = await repos.ruleRepo.bulkUpsertRules(activeCompany.id, candidates);
     const updatedRules = await repos.ruleRepo.listByCompany(activeCompany.id);

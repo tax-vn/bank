@@ -33,6 +33,7 @@ import {
   findSimilarRowsForPropagation,
   requiresPartnerCode,
 } from '../utils/reconciliationEngine';
+import { deriveSafeKeywordPattern } from '../utils/invoiceExtractor';
 import { ValidationBar } from './ValidationBar';
 import { PartnerSearchCombobox } from './PartnerSearchCombobox';
 
@@ -240,7 +241,12 @@ export function ReconciliationTable({
   }, [partners]);
 
   const checkAndOfferPropagation = (sourceRow: ReconciledRow, chosenPartner: Partner) => {
-    const { hint, similarRowIds } = findSimilarRowsForPropagation(rows, sourceRow);
+    const { hint, similarRowIds } = findSimilarRowsForPropagation(
+      rows,
+      sourceRow,
+      company.tenVietTat,
+      company.tenCongTy
+    );
     if (hint && similarRowIds.length > 0) {
       setPropagationOffer({
         hint,
@@ -266,7 +272,7 @@ export function ReconciliationTable({
     });
     setPropagationOffer(null);
     setToast(
-      `Đã áp dụng mã ${partner.maDoiTuong} cho ${similarRowIds.length} dòng tương tự ("${hint}") và lưu quy tắc vào IndexedDB.`
+      `Đã áp dụng mã ${partner.maDoiTuong} cho ${similarRowIds.length} dòng tương tự ("${hint}") và lưu quy tắc.`
     );
     setTimeout(() => setToast(''), 5000);
   };
@@ -280,10 +286,13 @@ export function ReconciliationTable({
     const derivedRuleType: RuleMatchType = hasStk ? 'COUNTERPARTY_STK' : 'KEYWORD';
     const derivedPattern = hasStk
       ? row.counterpartyAccount.trim()
-      : (
-          row.counterpartyHint ||
-          normalizeCompanyName(chosen.tenDoiTuong || row.counterpartyName || row.description)
-        ).slice(0, 40);
+      : deriveSafeKeywordPattern({
+          counterpartyHint: row.counterpartyHint,
+          partnerName: chosen.tenDoiTuong,
+          counterpartyName: row.counterpartyName,
+          companyShortName: company.tenVietTat,
+          companyFullName: company.tenCongTy,
+        });
 
     await onAssignPartnerToRow({
       rowId: row.id,
@@ -303,16 +312,16 @@ export function ReconciliationTable({
     setModalErr('');
 
     const hasStk = row.counterpartyAccount.trim().length >= 6;
+    const safeKeyword = deriveSafeKeywordPattern({
+      counterpartyHint: row.counterpartyHint,
+      partnerName: row.tenDoiTuong,
+      counterpartyName: row.counterpartyName,
+      companyShortName: company.tenVietTat,
+      companyFullName: company.tenCongTy,
+    });
     setRuleMatchType(hasStk ? 'COUNTERPARTY_STK' : 'KEYWORD');
-    setRulePattern(
-      hasStk
-        ? row.counterpartyAccount.trim()
-        : (
-            row.counterpartyHint ||
-            normalizeCompanyName(row.tenDoiTuong || row.counterpartyName || row.description)
-          ).slice(0, 40)
-    );
-    setSaveRuleChecked(true);
+    setRulePattern(hasStk ? row.counterpartyAccount.trim() : safeKeyword);
+    setSaveRuleChecked(hasStk || safeKeyword.length > 0);
 
     // Pre-fill quick create form from invoice or bank counterparty
     const isCredit = row.credit > 0;

@@ -1,7 +1,7 @@
 import { normalizeCompanyName, removeDiacritics } from './normalizeVN';
 
 export interface ExtractedStatementInfo {
-  /** Diễn giải đã cắt bỏ đuôi mã giao dịch ngân hàng (-ddmmyy-hh:mm:ss ...) */
+  /** Diễn giải đã cắt bỏ đuôi mã giao dịch ngân hàng (-ddmmyy-hh:mm:ss ..., GD ...) */
   cleanedWithoutTail: string;
   /** Diễn giải đã xóa thêm tên công ty đang hạch toán ở đầu câu */
   cleanedDescription: string;
@@ -15,6 +15,101 @@ export interface ExtractedStatementInfo {
   isInstallmentHint: boolean;
   /** Nhãn gợi ý đặt cọc / phần còn lại */
   installmentLabel?: string;
+}
+
+export interface RulePatternValidation {
+  valid: boolean;
+  reason?: string;
+}
+
+const BANK_NAMES_PATTERN =
+  '(?:ACB|VCB|BIDV|TCB|MB|MBB|CTG|STB|VPB|VIB|TPB|SHB|HDB|OCB|MSB|EIB|SCB|LPB|NAB|BAB|ABB|SGB|VIETINBANK|VIETCOMBANK|TECHCOMBANK|SACOMBANK|VPBANK|TPBANK|HDBANK|EXIMBANK|AGRIBANK|MARITIMEBANK|NGAN\\s+HANG)';
+
+const BANK_TRACE_TAIL_RE = new RegExp(
+  `\\s+\\b(?:(?:MA\\s+|SO\\s+)?GD|TRACE|REF|FT|IBFT|NAPAS)\\b\\s*[:#\\-]?\\s*[A-Z0-9]{5,}.*$`,
+  'i'
+);
+
+const BANK_LOCATION_TAIL_RE = new RegExp(
+  `\\s+\\bTAI\\s+${BANK_NAMES_PATTERN}\\b.*$`,
+  'i'
+);
+
+const GENERIC_OWN_SKIP = new Set([
+  'CT',
+  'CTY',
+  'DN',
+  'VN',
+  'TM',
+  'DV',
+  'SX',
+  'CP',
+  'CN',
+  'KH',
+  'NCC',
+]);
+
+const GENERIC_INVALID_RULE_PATTERNS = new Set([
+  'VIET NAM',
+  'VIETNAM',
+  'CONG TY',
+  'CTY',
+  'TNHH',
+  'CO PHAN',
+  'CHI NHANH',
+  'HO KINH DOANH',
+  'DOANH NGHIEP',
+  'CHUYEN TIEN',
+  'CHUYEN KHOAN',
+  'THANH TOAN',
+  'TT HD',
+  'HOA DON',
+  'NOP TIEN',
+  'RUT TIEN',
+  'TRA TIEN',
+  'DAT COC',
+  'TAM UNG',
+  'NOI DUNG',
+  'NGAN HANG',
+  'ACB',
+  'VCB',
+  'BIDV',
+  'TCB',
+  'MB',
+  'MBB',
+  'CTG',
+  'VIETCOMBANK',
+  'VIETINBANK',
+  'TECHCOMBANK',
+  'SACOMBANK',
+  'VPBANK',
+  'TPBANK',
+  'AGRIBANK',
+  'EXIMBANK',
+  'NAPAS',
+  'IBFT',
+  'GD',
+  'CK',
+  'TT',
+  'HD',
+]);
+
+/**
+ * Kiểm tra một token có phải mã giao dịch / mã tham chiếu sinh tự động của ngân hàng không
+ * (VD: 6138IBT1FJWMF1QV, DAJF038744, 6177ICBVC2Y5VQ79, 6327BFTVGLT4CV6I, FT240123456)
+ */
+export function isBankTraceToken(token: string): boolean {
+  const clean = token.trim().toUpperCase();
+  if (!clean) return false;
+  // Chuỗi >= 8 ký tự pha trộn cả chữ và số (không phải tên doanh nghiệp Việt Nam)
+  if (clean.length >= 8 && /[A-Z]/.test(clean) && /\d/.test(clean)) {
+    return true;
+  }
+  // Mã giao dịch kiểu FT/IBT/BFT/MSCB/ICBV + số
+  if (/^(?:FT|IBFT|IBT|BFT|MSCB|ICBV|DAJF|ASCB)\d{4,}[A-Z0-9]*$/.test(clean)) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -35,7 +130,8 @@ export function normalizeInvoiceNo(raw: unknown): string {
 
 /**
  * Bước 1: Cắt bỏ đuôi mã giao dịch ngân hàng ở cuối chuỗi
- * theo mẫu -ddmmyy-hh:mm:ss ... (VD: "-200126-15:54:06 6020ASCBJ2CXPB6V", "-080126-15:57:41 535774")
+ * theo mẫu -ddmmyy-hh:mm:ss ... (VD: "-200126-15:54:06 6020ASCBJ2CXPB6V")
+ * và các cụm mã giao dịch kiểu ACB/VCB ("GD 6138IBT1FJWMF1QV", "TAI ACB GD DAJF038744").
  */
 export function stripBankTraceTail(raw: string): string {
   if (!raw) return '';
@@ -47,11 +143,179 @@ export function stripBankTraceTail(raw: string): string {
   // Pattern dự phòng: dấu cách + ddmmyy-hh:mm:ss [trace...]
   text = text.replace(/\s+\d{6,8}\s*[-–]\s*\d{1,2}:\d{2}(?::\d{2})?.*$/i, '');
 
+  // Pattern mã GD ngân hàng ở cuối: "GD 6138IBT1FJWMF1QV", "TAI ACB GD DAJF038744"
+  const upperNoAccent = removeDiacritics(text).toUpperCase();
+  const gdMatch = BANK_TRACE_TAIL_RE.exec(upperNoAccent);
+  if (gdMatch && gdMatch.index > 0) {
+    text = text.slice(0, gdMatch.index).trim();
+  }
+
+  const upperAfterGd = removeDiacritics(text).toUpperCase();
+  const taiBankMatch = BANK_LOCATION_TAIL_RE.exec(upperAfterGd);
+  if (taiBankMatch && taiBankMatch.index > 0) {
+    text = text.slice(0, taiBankMatch.index).trim();
+  }
+
   return text.trim();
 }
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Tạo tập các cụm tên nhận diện của chính công ty đang hạch toán (VD: "MNP", "MNP VIET NAM")
+ */
+export function getOwnCompanyBases(
+  companyShortName?: string,
+  companyFullName?: string
+): string[] {
+  const candidateBases = new Set<string>();
+  const addCandidate = (raw?: string) => {
+    if (!raw) return;
+    const upper = removeDiacritics(raw)
+      .toUpperCase()
+      .replace(/[^A-Z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!upper) return;
+    if (upper.length >= 2 && !GENERIC_OWN_SKIP.has(upper)) {
+      candidateBases.add(upper);
+    }
+
+    const core = normalizeCompanyName(upper);
+    if (core && core.length >= 2 && !GENERIC_OWN_SKIP.has(core)) {
+      candidateBases.add(core);
+      // Nếu có hậu tố VN / VIET NAM thì thêm cả bản không hậu tố
+      const withoutVn = core.replace(/\s+(?:VN|VIET\s+NAM|VIETNAM)$/i, '').trim();
+      if (withoutVn && withoutVn.length >= 2 && !GENERIC_OWN_SKIP.has(withoutVn)) {
+        candidateBases.add(withoutVn);
+      }
+    }
+  };
+
+  addCandidate(companyShortName);
+  addCandidate(companyFullName);
+
+  return Array.from(candidateBases)
+    .filter((c) => c.length >= 2)
+    .sort((a, b) => b.length - a.length);
+}
+
+/**
+ * Kiểm tra một cụm chữ có trùng hoặc chứa tên chính công ty đang hạch toán hay không.
+ * VD: Công ty MNP -> trả về true cho "MNP", "MNP VIET NAM", "MNP GD 6138...", "MNP VIET NAM TAI ACB".
+ */
+export function isOwnCompanyPhrase(
+  phrase: string,
+  companyShortName?: string,
+  companyFullName?: string
+): boolean {
+  const norm = removeDiacritics(phrase || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!norm) return false;
+
+  const bases = getOwnCompanyBases(companyShortName, companyFullName);
+  for (const base of bases) {
+    if (norm === base) return true;
+    const re = new RegExp(`(?:^|\\s)${escapeRegex(base)}(?:$|\\s)`, 'i');
+    if (re.test(norm)) return true;
+  }
+  return false;
+}
+
+/**
+ * Kiểm tra tính hợp lệ của một từ khóa quy tắc (KEYWORD) trước khi lưu hoặc áp dụng đối chiếu.
+ * Chặn tuyệt đối:
+ * - Tên chính công ty đang hạch toán (VD: "MNP", "MNP VIET NAM")
+ * - Mã giao dịch / mã tham chiếu ngân hàng sinh 1 lần (VD: "GD 6138IBT1FJWMF1QV", "DAJF038744")
+ * - Cụm chỉ tên ngân hàng nhận ("TAI ACB", "TAI VCB"...)
+ * - Từ khóa quá ngắn, chỉ có số hoặc cụm chung chung ("VIET NAM", "THANH TOAN", "CONG TY"...)
+ */
+export function validateKeywordRulePattern(
+  pattern: string,
+  companyShortName?: string,
+  companyFullName?: string
+): RulePatternValidation {
+  const norm = removeDiacritics(pattern || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!norm || norm.replace(/\s+/g, '').length < 2) {
+    return { valid: false, reason: 'Từ khóa quá ngắn (tối thiểu 2 ký tự).' };
+  }
+
+  if (/^\d+$/.test(norm.replace(/\s+/g, ''))) {
+    return { valid: false, reason: 'Từ khóa không được chỉ gồm chữ số (hãy dùng loại STK đối ứng).' };
+  }
+
+  if (GENERIC_INVALID_RULE_PATTERNS.has(norm)) {
+    return { valid: false, reason: `Từ khóa "${norm}" quá chung chung, sẽ khớp nhầm hàng loạt dòng.` };
+  }
+
+  if (isOwnCompanyPhrase(norm, companyShortName, companyFullName)) {
+    return {
+      valid: false,
+      reason: `Chứa tên chính công ty đang hạch toán (${companyShortName || 'công ty mình'}) — sẽ gây ánh xạ sai hàng loạt.`,
+    };
+  }
+
+  // Kiểm tra mã giao dịch ngân hàng (GD xxxx, FTxxxx, IBFT xxxx, hoặc token hỗn hợp >= 8 ký tự)
+  if (
+    /\b(?:(?:MA\s+|SO\s+)?GD|TRACE|REF|IBFT|NAPAS)\s+[A-Z0-9]{5,}\b/i.test(norm) ||
+    new RegExp(`\\bTAI\\s+${BANK_NAMES_PATTERN}\\b`, 'i').test(norm)
+  ) {
+    return {
+      valid: false,
+      reason: 'Chứa mã giao dịch hoặc cụm ngân hàng phát sinh theo từng lần chuyển khoản.',
+    };
+  }
+
+  const tokens = norm.split(' ');
+  if (tokens.some((t) => isBankTraceToken(t))) {
+    return {
+      valid: false,
+      reason: 'Chứa mã tham chiếu / mã giao dịch ngân hàng dùng 1 lần.',
+    };
+  }
+
+  return { valid: true };
+}
+
+/**
+ * Chọn từ khóa an toàn để gợi ý lưu quy tắc cho đối tượng (không bao giờ lấy tên công ty mình hoặc mã GD).
+ */
+export function deriveSafeKeywordPattern(params: {
+  counterpartyHint?: string;
+  partnerName?: string;
+  counterpartyName?: string;
+  companyShortName?: string;
+  companyFullName?: string;
+}): string {
+  const { counterpartyHint, partnerName, counterpartyName, companyShortName, companyFullName } =
+    params;
+
+  const candidates = [
+    counterpartyHint?.trim() || '',
+    normalizeCompanyName(counterpartyName || ''),
+    normalizeCompanyName(partnerName || ''),
+  ];
+
+  for (const cand of candidates) {
+    if (!cand) continue;
+    const trimmed = cand.slice(0, 40).trim();
+    const check = validateKeywordRulePattern(trimmed, companyShortName, companyFullName);
+    if (check.valid) {
+      return trimmed;
+    }
+  }
+
+  return '';
 }
 
 /**
@@ -66,35 +330,7 @@ export function stripOwnCompanyPrefix(
   let result = textUpper.trim();
   if (!result) return '';
 
-  const candidateBases = new Set<string>();
-  const addCandidate = (raw?: string) => {
-    if (!raw) return;
-    const upper = removeDiacritics(raw)
-      .toUpperCase()
-      .replace(/[^A-Z0-9\s]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (!upper) return;
-    candidateBases.add(upper);
-
-    const core = normalizeCompanyName(upper);
-    if (core && core.length >= 2) {
-      candidateBases.add(core);
-      // Nếu tên viết tắt có hậu tố VN / VIET NAM thì thêm cả bản không hậu tố
-      const withoutVn = core.replace(/\s+(?:VN|VIET\s+NAM|VIETNAM)$/i, '').trim();
-      if (withoutVn && withoutVn.length >= 2) {
-        candidateBases.add(withoutVn);
-      }
-    }
-  };
-
-  addCandidate(companyShortName);
-  addCandidate(companyFullName);
-
-  // Sắp xếp dài trước ngắn sau để cắt cụm đầy đủ trước
-  const sorted = Array.from(candidateBases)
-    .filter((c) => c.length >= 2)
-    .sort((a, b) => b.length - a.length);
+  const sorted = getOwnCompanyBases(companyShortName, companyFullName);
 
   const legalPrefix =
     '(?:(?:CONG\\s+TY|C\\.?\\s*TY|CTY|DNTN)(?:\\s+(?:TNHH|CP|MTV|MOT\\s+THANH\\s+VIEN|TM|DV|SX|XNK))*)?\\s*';
@@ -125,8 +361,10 @@ const INSTALLMENT_PATTERNS: { re: RegExp; label: string }[] = [
   { re: /\b(?:DOT\s*[1-9]|THANH\s+TOAN\s+DOT|TT\s+DOT)\b/i, label: 'Thanh toán theo đợt' },
 ];
 
-const NON_COUNTERPARTY_TAIL_RE =
-  /\b(?:TT|THANH\s+TOAN|CHUYEN\s+KHOAN|CHUYEN\s+TIEN|CHUYEN|CK|TRA\s+TIEN|TRA|COC|DAT\s+COC|TAM\s+UNG|PHAN\s+CON\s+LAI|CAC\s+HD|CAC\s+HOA\s+DON|HOA\s+DON|HD|INVOICE|SO\s+HD|NOI\s+DUNG|NGAY|THANG|NAM\s+\d{4}|MST|MA\s+SO\s+THUE|STK|TK|SO\s+TK|REF|FT\d+)\b.*$/i;
+const NON_COUNTERPARTY_TAIL_RE = new RegExp(
+  `\\b(?:TT|THANH\\s+TOAN|CHUYEN\\s+KHOAN|CHUYEN\\s+TIEN|CHUYEN|CK|TRA\\s+TIEN|TRA|COC|DAT\\s+COC|TAM\\s+UNG|PHAN\\s+CON\\s+LAI|CAC\\s+HD|CAC\\s+HOA\\s+DON|HOA\\s+DON|HD|INVOICE|SO\\s+HD|NOI\\s+DUNG|NGAY|THANG|NAM\\s+\\d{4}|MST|MA\\s+SO\\s+THUE|STK|TK|SO\\s+TK|GD|MA\\s+GD|SO\\s+GD|TRACE|IBFT|NAPAS|REF|FT\\d+|TAI\\s+${BANK_NAMES_PATTERN})\\b.*$`,
+  'i'
+);
 
 const LEADING_NOISE_WORDS = new Set([
   'CONG',
@@ -170,13 +408,16 @@ function cleanCounterpartyPhrase(raw: string): string {
 
   if (!text) return '';
 
+  // Xóa các token mã giao dịch ngân hàng nếu còn sót lại
+  const filteredTokens = text.split(' ').filter((t) => !isBankTraceToken(t));
+  if (filteredTokens.length === 0) return '';
+
   // Xóa các từ pháp lý / chung chung ở đầu cụm (giữ nguyên tên lõi kể cả tên ngắn như "5T")
-  const tokens = text.split(' ');
   let start = 0;
-  while (start < tokens.length && LEADING_NOISE_WORDS.has(tokens[start])) {
+  while (start < filteredTokens.length && LEADING_NOISE_WORDS.has(filteredTokens[start])) {
     start++;
   }
-  const coreTokens = tokens.slice(start);
+  const coreTokens = filteredTokens.slice(start);
   if (coreTokens.length === 0) return '';
 
   // Xóa cụm pháp lý thừa ở cuối nếu còn (VD "VINH PHU TNHH" -> "VINH PHU")
@@ -188,7 +429,7 @@ function cleanCounterpartyPhrase(raw: string): string {
   text = coreTokens.slice(0, end).join(' ').trim();
 
   // Tránh nhận nhầm chuỗi toàn số dài (>= 6 chữ số như số TK hoặc biển số/mã GD) làm tên đối tác
-  if (/^\d{6,}$/.test(text)) return '';
+  if (/^\d{6,}$/.test(text.replace(/\s+/g, ''))) return '';
   if (text.length < 2) return '';
 
   return text;
@@ -264,43 +505,49 @@ export function extractStatementMetadata(
     }
   }
 
-  // Bước 3: Trích xuất cụm tên đối tác (counterpartyHint)
+  // Bước 3: Trích xuất cụm tên đối tác (counterpartyHint) — LUÔN LOẠI TRỪ tên chính công ty mình
   let counterpartyHint = '';
 
   // Ưu tiên 3A: Tìm cụm đứng sau từ khóa đối tác (CTY, CONG TY, C.TY, DNTN)
-  // Nếu có nhiều cụm CTY (VD khi chưa khớp tenVietTat ở Bước 2), ưu tiên cụm xuất hiện sau cùng
-  // nếu trước đó đã có động từ thanh toán (TT / COC / TRA / CHUYEN / HD).
   const partnerMarkerRe = /\b(?:CONG\s+TY|C\.\s*TY|CTY|DNTN)\b/gi;
-  const markerPositions: { start: number; end: number }[] = [];
+  const markerCandidates: { start: number; phrase: string }[] = [];
   let m: RegExpExecArray | null;
   while ((m = partnerMarkerRe.exec(cleanedDescription)) !== null) {
-    markerPositions.push({ start: m.index, end: m.index + m[0].length });
+    const afterMarker = cleanedDescription.slice(m.index + m[0].length).trim();
+    const phrase = cleanCounterpartyPhrase(afterMarker);
+    if (!phrase) continue;
+    // Bỏ qua ngay nếu cụm trích được chính là tên công ty mình (VD: "... CHO CONG TY MNP VIET NAM")
+    if (isOwnCompanyPhrase(phrase, companyShortName, companyFullName)) continue;
+    if (!validateKeywordRulePattern(phrase, companyShortName, companyFullName).valid) continue;
+    markerCandidates.push({ start: m.index, phrase });
   }
 
-  if (markerPositions.length > 0) {
-    // Chọn mốc hợp lý nhất: ưu tiên mốc xuất hiện sau từ khóa thanh toán / hóa đơn
-    let chosen = markerPositions[markerPositions.length - 1];
-    if (markerPositions.length === 1) {
-      chosen = markerPositions[0];
+  if (markerCandidates.length === 1) {
+    counterpartyHint = markerCandidates[0].phrase;
+  } else if (markerCandidates.length > 1) {
+    const lastCand = markerCandidates[markerCandidates.length - 1];
+    const beforeLast = cleanedDescription.slice(0, lastCand.start);
+    if (/\b(?:TT|THANH\s+TOAN|COC|DAT\s+COC|TRA|CHUYEN|CK|HD|HOA\s+DON)\b/.test(beforeLast)) {
+      counterpartyHint = lastCand.phrase;
     } else {
-      // Nếu mốc cuối nằm sau động từ thanh toán hoặc số HĐ, chọn mốc cuối
-      const beforeLast = cleanedDescription.slice(0, chosen.start);
-      if (!/\b(?:TT|THANH\s+TOAN|COC|DAT\s+COC|TRA|CHUYEN|CK|HD|HOA\s+DON)\b/.test(beforeLast)) {
-        chosen = markerPositions[0];
-      }
+      counterpartyHint = markerCandidates[0].phrase;
     }
-
-    const afterMarker = cleanedDescription.slice(chosen.end).trim();
-    counterpartyHint = cleanCounterpartyPhrase(afterMarker);
   }
 
-  // Ưu tiên 3B: Nếu không có chữ CTY/CONG TY/C.TY/DNTN, lấy cụm đứng ngay sau cụm số hóa đơn
+  // Ưu tiên 3B: Nếu không có chữ CTY/CONG TY/C.TY/DNTN hợp lệ, lấy cụm đứng ngay sau cụm số hóa đơn
   if (!counterpartyHint && lastInvoiceMatchEnd >= 0) {
     const afterInvoice = cleanedDescription
       .slice(lastInvoiceMatchEnd)
       .replace(/^[\s\-–:,./&+]+/, '')
       .trim();
-    counterpartyHint = cleanCounterpartyPhrase(afterInvoice);
+    const phrase = cleanCounterpartyPhrase(afterInvoice);
+    if (
+      phrase &&
+      !isOwnCompanyPhrase(phrase, companyShortName, companyFullName) &&
+      validateKeywordRulePattern(phrase, companyShortName, companyFullName).valid
+    ) {
+      counterpartyHint = phrase;
+    }
   }
 
   return {
