@@ -105,6 +105,7 @@ export type NonInvoiceCategory =
   | 'PHI'
   | 'LAI'
   | 'THUE'
+  | 'TRA_NO_VAY'
   | 'BHXH'
   | 'LUONG'
   | 'NOP_TIEN'
@@ -121,7 +122,8 @@ export type MatchTier =
 export type PartnerMatchSource =
   | 'MST_INVOICE'     // Priority 1: Green - High
   | 'RULE_COMPANY'    // Priority 2: Blue - High
-  | 'FUZZY_NAME'      // Priority 3: Amber - Needs review
+  | 'HINT_NAME_AUTO'  // Priority 3A: Light Blue - Unique name match >= 4 chars
+  | 'FUZZY_NAME'      // Priority 3B: Amber - Needs review
   | 'MANUAL'          // User selected or created
   | 'NONE';
 
@@ -146,6 +148,13 @@ export interface ReconciledRow {
   suggestedBatchInvoices?: InvoiceRecord[];
   matchNote: string;
 
+  // Extracted statement metadata (Feature 1 & 2)
+  counterpartyHint?: string;
+  extractedInvoiceNumbers?: string[];
+  isContractNotInvoice?: boolean;
+  isInstallmentHint?: boolean;
+  installmentLabel?: string;
+
   // Partner mapping
   maDoiTuong: string;
   tenDoiTuong: string;
@@ -154,6 +163,7 @@ export interface ReconciledRow {
   partnerSource: PartnerMatchSource;
   partnerConfidence?: number; // 0-100 for fuzzy
   needsPartnerReview: boolean;
+  partnerCandidates?: Partner[];
 
   // Accounting entries
   tkNo: string;
@@ -200,6 +210,8 @@ export interface KeywordCategoryConfig {
   category: NonInvoiceCategory;
   label: string;
   keywords: string[];
+  tkNoDefault?: string;
+  tkCoDefault?: string;
 }
 
 export interface MisaExportConfig {

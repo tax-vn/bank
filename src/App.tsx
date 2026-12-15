@@ -40,7 +40,9 @@ import {
   confirmBatchMatchOnRow,
   DEFAULT_KEYWORD_CONFIGS,
   extractBulkRuleCandidates,
+  loadTier1KeywordConfigs,
   runReconciliationEngine,
+  saveTier1KeywordConfigs,
 } from './utils/reconciliationEngine';
 import { normalizeCompanyName } from './utils/normalizeVN';
 import { parseBankAmount } from './utils/bankStatementDetector';
@@ -130,12 +132,23 @@ export default function App() {
     setBankAccounts(bks);
     setPartners(pts);
     setRules(rls);
+    setKeywordConfigs(loadTier1KeywordConfigs(companyId));
     setSelectedBankAccount((prev) => {
       const targetId = preferredBankId ?? prev?.id;
       const found = targetId ? bks.find((b) => b.id === targetId) : undefined;
       return found ?? bks[0] ?? null;
     });
   }, []);
+
+  const handleKeywordConfigsChange = useCallback(
+    (next: KeywordCategoryConfig[]) => {
+      setKeywordConfigs(next);
+      if (activeCompany) {
+        saveTier1KeywordConfigs(activeCompany.id, next);
+      }
+    },
+    [activeCompany]
+  );
 
   const refreshAllFromDb = useCallback(
     async (selectCompanyId?: string, clearSessionIfCompanyChanged = true) => {
@@ -263,7 +276,9 @@ export default function App() {
           partners: pts,
           rules: rls,
           regime: bundle.company.cheDoKeToan,
-          keywordConfigs,
+          keywordConfigs: loadTier1KeywordConfigs(bundle.company.id),
+          companyShortName: bundle.company.tenVietTat,
+          companyFullName: bundle.company.tenCongTy,
         });
         setReconciledRows(reconciled);
         setStage('RECONCILE');
@@ -313,6 +328,8 @@ export default function App() {
       rules,
       regime: activeCompany.cheDoKeToan,
       keywordConfigs,
+      companyShortName: activeCompany.tenVietTat,
+      companyFullName: activeCompany.tenCongTy,
     });
 
     setReconciledRows(reconciled);
@@ -398,8 +415,8 @@ export default function App() {
     diaChi: string;
     dienThoai: string;
     saveAsRule: boolean;
-  }) => {
-    if (!activeCompany) return;
+  }): Promise<Partner | null> => {
+    if (!activeCompany) return null;
     const created = await partnerRepo.upsertPartner({
       companyId: activeCompany.id,
       maDoiTuong: params.maDoiTuong,
@@ -445,7 +462,10 @@ export default function App() {
 
     if (params.saveAsRule && targetRow) {
       const stk = targetRow.counterpartyAccount.trim();
-      const core = normalizeCompanyName(created.tenDoiTuong);
+      const core =
+        targetRow.counterpartyHint && targetRow.counterpartyHint.length >= 2
+          ? targetRow.counterpartyHint
+          : normalizeCompanyName(created.tenDoiTuong);
       if (stk.length >= 6) {
         await ruleRepo.upsertRule({
           companyId: activeCompany.id,
@@ -455,7 +475,7 @@ export default function App() {
           tkNoGoiY: targetRow.tkNo,
           tkCoGoiY: targetRow.tkCo,
         });
-      } else if (core.length >= 4) {
+      } else if (core.length >= 2) {
         await ruleRepo.upsertRule({
           companyId: activeCompany.id,
           pattern: core,
@@ -465,6 +485,48 @@ export default function App() {
           tkCoGoiY: targetRow.tkCo,
         });
       }
+      const updatedRules = await ruleRepo.listByCompany(activeCompany.id);
+      setRules(updatedRules);
+    }
+
+    return created;
+  };
+
+  const handleApplyPartnerToSimilarRows = async (params: {
+    rowIds: string[];
+    partner: Partner;
+    hint: string;
+    tkNoGoiY?: string;
+    tkCoGoiY?: string;
+  }) => {
+    if (!activeCompany || params.rowIds.length === 0) return;
+    const idSet = new Set(params.rowIds);
+
+    setReconciledRows((prev) =>
+      prev.map((r) =>
+        idSet.has(r.id)
+          ? {
+              ...r,
+              maDoiTuong: params.partner.maDoiTuong,
+              tenDoiTuong: params.partner.tenDoiTuong,
+              mstDoiTuong: params.partner.mst || r.mstDoiTuong,
+              diaChiDoiTuong: params.partner.diaChi,
+              partnerSource: 'RULE_COMPANY',
+              needsPartnerReview: false,
+            }
+          : r
+      )
+    );
+
+    if (params.hint.trim()) {
+      await ruleRepo.upsertRule({
+        companyId: activeCompany.id,
+        pattern: params.hint.trim(),
+        matchType: 'KEYWORD',
+        maDoiTuong: params.partner.maDoiTuong,
+        tkNoGoiY: params.tkNoGoiY,
+        tkCoGoiY: params.tkCoGoiY,
+      });
       const updatedRules = await ruleRepo.listByCompany(activeCompany.id);
       setRules(updatedRules);
     }
@@ -704,7 +766,7 @@ export default function App() {
             }}
             onStatementFileLoaded={(data) => setStatementFile(data)}
             onInvoiceFileLoaded={(data) => setInvoiceFile(data)}
-            onKeywordConfigsChange={setKeywordConfigs}
+            onKeywordConfigsChange={handleKeywordConfigsChange}
             onProceedToMapping={() => setStage('MAP_COLUMNS')}
             onLoadSampleSession={() => handleCreateSampleCompanyAndRun(false)}
           />
@@ -733,6 +795,7 @@ export default function App() {
             onConfirmBatchMatch={handleConfirmBatchMatch}
             onAssignPartnerToRow={handleAssignPartnerToRow}
             onCreateNewPartnerForRow={handleCreateNewPartnerForRow}
+            onApplyPartnerToSimilarRows={handleApplyPartnerToSimilarRows}
             onBulkLearnRules={handleBulkLearnRules}
             onOpenRulesModal={() => setRulesModalOpen(true)}
             onOpenExportModal={() => setExportModalOpen(true)}
@@ -768,6 +831,8 @@ export default function App() {
         company={activeCompany}
         rules={rules}
         partners={partners}
+        keywordConfigs={keywordConfigs}
+        onKeywordConfigsChange={handleKeywordConfigsChange}
         onClose={() => setRulesModalOpen(false)}
         onRulesChanged={async () => {
           if (!activeCompany) return;

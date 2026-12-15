@@ -9,6 +9,7 @@ import {
   GraduationCap,
   Plus,
   Search,
+  Sparkles,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -27,7 +28,10 @@ import {
   normalizeCompanyName,
   removeDiacritics,
 } from '../utils/normalizeVN';
-import { requiresPartnerCode } from '../utils/reconciliationEngine';
+import {
+  findSimilarRowsForPropagation,
+  requiresPartnerCode,
+} from '../utils/reconciliationEngine';
 import { ValidationBar } from './ValidationBar';
 
 interface ReconciliationTableProps {
@@ -60,6 +64,13 @@ interface ReconciliationTableProps {
     diaChi: string;
     dienThoai: string;
     saveAsRule: boolean;
+  }) => Promise<Partner | null>;
+  onApplyPartnerToSimilarRows: (params: {
+    rowIds: string[];
+    partner: Partner;
+    hint: string;
+    tkNoGoiY?: string;
+    tkCoGoiY?: string;
   }) => Promise<void>;
   onBulkLearnRules: () => Promise<number>;
   onOpenRulesModal: () => void;
@@ -83,6 +94,7 @@ export function ReconciliationTable({
   onConfirmBatchMatch,
   onAssignPartnerToRow,
   onCreateNewPartnerForRow,
+  onApplyPartnerToSimilarRows,
   onBulkLearnRules,
   onOpenRulesModal,
   onOpenExportModal,
@@ -91,6 +103,13 @@ export function ReconciliationTable({
   const [activeTab, setActiveTab] = useState<FilterTab>('ALL');
   const [search, setSearch] = useState('');
   const [toast, setToast] = useState('');
+  const [propagationOffer, setPropagationOffer] = useState<{
+    hint: string;
+    similarRowIds: string[];
+    partner: Partner;
+    tkNoGoiY?: string;
+    tkCoGoiY?: string;
+  } | null>(null);
 
   // Inline Partner Picker / Quick Create Modal state
   const [editingPartnerRow, setEditingPartnerRow] = useState<ReconciledRow | null>(null);
@@ -209,10 +228,48 @@ export function ReconciliationTable({
       .slice(0, 60);
   }, [partners, pickerSearch]);
 
+  const partnerByCode = useMemo(() => {
+    const m = new Map<string, Partner>();
+    for (const p of partners) m.set(p.maDoiTuong.trim().toUpperCase(), p);
+    return m;
+  }, [partners]);
+
+  const checkAndOfferPropagation = (sourceRow: ReconciledRow, chosenPartner: Partner) => {
+    const { hint, similarRowIds } = findSimilarRowsForPropagation(rows, sourceRow);
+    if (hint && similarRowIds.length > 0) {
+      setPropagationOffer({
+        hint,
+        similarRowIds,
+        partner: chosenPartner,
+        tkNoGoiY: sourceRow.tkNo,
+        tkCoGoiY: sourceRow.tkCo,
+      });
+    } else {
+      setPropagationOffer(null);
+    }
+  };
+
+  const handleApplyPropagation = async () => {
+    if (!propagationOffer) return;
+    const { similarRowIds, partner, hint, tkNoGoiY, tkCoGoiY } = propagationOffer;
+    await onApplyPartnerToSimilarRows({
+      rowIds: similarRowIds,
+      partner,
+      hint,
+      tkNoGoiY,
+      tkCoGoiY,
+    });
+    setPropagationOffer(null);
+    setToast(
+      `Đã áp dụng mã ${partner.maDoiTuong} cho ${similarRowIds.length} dòng tương tự ("${hint}") và lưu quy tắc vào IndexedDB.`
+    );
+    setTimeout(() => setToast(''), 5000);
+  };
+
   const openPartnerModal = (row: ReconciledRow, initialMode: 'SELECT' | 'CREATE' = 'SELECT') => {
     setEditingPartnerRow(row);
     setPickerTab(initialMode);
-    setPickerSearch('');
+    setPickerSearch(row.counterpartyHint || '');
     setModalErr('');
 
     const hasStk = row.counterpartyAccount.trim().length >= 6;
@@ -220,10 +277,10 @@ export function ReconciliationTable({
     setRulePattern(
       hasStk
         ? row.counterpartyAccount.trim()
-        : normalizeCompanyName(row.tenDoiTuong || row.counterpartyName || row.description).slice(
-            0,
-            40
-          )
+        : (
+            row.counterpartyHint ||
+            normalizeCompanyName(row.tenDoiTuong || row.counterpartyName || row.description)
+          ).slice(0, 40)
     );
     setSaveRuleChecked(true);
 
@@ -233,7 +290,13 @@ export function ReconciliationTable({
     const nextNum = String(partners.length + newSessionPartners.length + 1).padStart(3, '0');
     setNewCode(`${prefix}${nextNum}`);
     setNewMst(row.mstDoiTuong || row.matchedInvoices[0]?.mst || '');
-    setNewName(row.tenDoiTuong || row.matchedInvoices[0]?.tenDoiTuong || row.counterpartyName || '');
+    setNewName(
+      row.tenDoiTuong ||
+        row.matchedInvoices[0]?.tenDoiTuong ||
+        row.counterpartyName ||
+        row.counterpartyHint ||
+        ''
+    );
     setNewType(isCredit ? 'KH' : 'NCC');
     setNewAddr('');
     setNewPhone('');
@@ -258,8 +321,9 @@ export function ReconciliationTable({
       return;
     }
     try {
-      await onCreateNewPartnerForRow({
-        rowId: editingPartnerRow.id,
+      const targetRow = editingPartnerRow;
+      const created = await onCreateNewPartnerForRow({
+        rowId: targetRow.id,
         maDoiTuong: newCode.trim().toUpperCase(),
         mst: newMst.trim(),
         tenDoiTuong: newName.trim(),
@@ -269,6 +333,9 @@ export function ReconciliationTable({
         saveAsRule: saveRuleChecked,
       });
       setEditingPartnerRow(null);
+      if (created) {
+        checkAndOfferPropagation(targetRow, created);
+      }
       setToast(`Đã tạo nhanh đối tượng ${newCode.trim().toUpperCase()} và lưu vào IndexedDB.`);
       setTimeout(() => setToast(''), 4000);
     } catch (err) {
@@ -344,6 +411,40 @@ export function ReconciliationTable({
           <button type="button" onClick={() => setToast('')} className="text-emerald-700">
             <X className="w-3.5 h-3.5" />
           </button>
+        </div>
+      )}
+
+      {/* Feature 6: Session-Wide Propagation Toast/Banner (Apply to Similar Rows) */}
+      {propagationOffer && (
+        <div className="px-4 py-3 text-xs text-blue-950 bg-blue-50 border border-blue-200 rounded-lg flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <Sparkles className="w-4 h-4 text-blue-700 shrink-0" />
+            <span>
+              Tìm thấy <strong>{propagationOffer.similarRowIds.length} dòng tương tự</strong> cùng đối tác{' '}
+              <span className="font-mono font-semibold text-blue-800">
+                {propagationOffer.hint}
+              </span>{' '}
+              đang thiếu mã hoặc cần duyệt → gán mã{' '}
+              <span className="font-mono font-semibold">{propagationOffer.partner.maDoiTuong}</span> (
+              {propagationOffer.partner.tenDoiTuong})?
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleApplyPropagation()}
+              className="h-8 px-3 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap shrink-0"
+            >
+              Áp dụng cho {propagationOffer.similarRowIds.length} dòng tương tự &amp; Lưu quy tắc
+            </button>
+            <button
+              type="button"
+              onClick={() => setPropagationOffer(null)}
+              className="h-8 px-2.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-md whitespace-nowrap shrink-0"
+            >
+              Bỏ qua
+            </button>
+          </div>
         </div>
       )}
 
@@ -506,10 +607,26 @@ export function ReconciliationTable({
                           onChange={(e) => onUpdateRow(row.id, { description: e.target.value })}
                           className="w-full px-1.5 py-1 text-xs text-slate-800 bg-transparent hover:bg-white focus:bg-white border border-transparent hover:border-slate-200 focus:border-blue-600 rounded focus:outline-none"
                         />
-                        {(row.counterpartyName || row.counterpartyAccount) && (
+                        {(row.counterpartyName || row.counterpartyAccount || row.counterpartyHint) && (
                           <div className="text-[11px] text-slate-500 px-1.5 mt-0.5 truncate max-w-md">
-                            Đối ứng: {row.counterpartyName || '—'}
-                            {row.counterpartyAccount ? ` · STK ${row.counterpartyAccount}` : ''}
+                            {row.counterpartyName || row.counterpartyAccount ? (
+                              <>
+                                Đối ứng: {row.counterpartyName || '—'}
+                                {row.counterpartyAccount ? ` · STK ${row.counterpartyAccount}` : ''}
+                              </>
+                            ) : (
+                              <>
+                                Gợi ý đối tác:{' '}
+                                <span className="font-mono font-medium text-slate-700">
+                                  {row.counterpartyHint}
+                                </span>
+                              </>
+                            )}
+                            {row.extractedInvoiceNumbers && row.extractedInvoiceNumbers.length > 0 && (
+                              <span className="ml-1.5 font-mono text-slate-600">
+                                · HĐ tách: {row.extractedInvoiceNumbers.join(', ')}
+                              </span>
+                            )}
                           </div>
                         )}
                         {row.taxRiskWarning && (
@@ -542,12 +659,26 @@ export function ReconciliationTable({
 
                         {row.matchTier === 'TIER3_BATCH_CONFIRMED' && (
                           <div>
-                            <div className="text-emerald-700 font-semibold">
-                              Khớp gộp ({row.matchedInvoices.length} HĐ)
-                            </div>
-                            <div className="text-[11px] text-slate-500 font-mono">
-                              {row.matchedInvoices.map((i) => i.soHoaDon).join(', ')}
-                            </div>
+                            {row.matchedInvoices.length === 1 ? (
+                              <>
+                                <div className="text-emerald-700 font-semibold">
+                                  Thanh toán nhiều đợt · HĐ {row.matchedInvoices[0]?.soHoaDon}
+                                </div>
+                                <div className="text-[11px] text-slate-500">
+                                  Đặt cọc / Còn lại · MST{' '}
+                                  <span className="font-mono">{row.matchedInvoices[0]?.mst}</span>
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <div className="text-emerald-700 font-semibold">
+                                  Khớp gộp ({row.matchedInvoices.length} HĐ)
+                                </div>
+                                <div className="text-[11px] text-slate-500 font-mono">
+                                  {row.matchedInvoices.map((i) => i.soHoaDon).join(', ')}
+                                </div>
+                              </>
+                            )}
                           </div>
                         )}
 
@@ -577,7 +708,14 @@ export function ReconciliationTable({
                         )}
 
                         {row.matchTier === 'UNMATCHED' && (
-                          <div className="text-slate-400">Chưa khớp hóa đơn</div>
+                          <div className="space-y-0.5">
+                            <div className="text-slate-400">Chưa khớp hóa đơn</div>
+                            {row.installmentLabel && (
+                              <div className="text-[11px] font-medium text-sky-700">
+                                {row.installmentLabel}
+                              </div>
+                            )}
+                          </div>
                         )}
                       </td>
 
@@ -605,6 +743,11 @@ export function ReconciliationTable({
                                   Cao (Quy tắc)
                                 </span>
                               )}
+                              {row.partnerSource === 'HINT_NAME_AUTO' && (
+                                <span className="text-[11px] font-medium text-sky-700">
+                                  Khớp tên
+                                </span>
+                              )}
                               {row.partnerSource === 'FUZZY_NAME' && (
                                 <span className="text-[11px] font-medium text-amber-700">
                                   Cần duyệt ({row.partnerConfidence}%)
@@ -619,16 +762,53 @@ export function ReconciliationTable({
                               {row.tenDoiTuong}
                             </div>
 
+                            {/* Feature 3: Candidate dropdown when short name or >= 2 similar partners */}
+                            {row.needsPartnerReview &&
+                              row.partnerCandidates &&
+                              row.partnerCandidates.length > 1 && (
+                                <select
+                                  value={row.maDoiTuong}
+                                  onChange={(e) => {
+                                    const chosen = row.partnerCandidates?.find(
+                                      (c) => c.maDoiTuong === e.target.value
+                                    );
+                                    if (!chosen) return;
+                                    onUpdateRow(row.id, {
+                                      maDoiTuong: chosen.maDoiTuong,
+                                      tenDoiTuong: chosen.tenDoiTuong,
+                                      mstDoiTuong: chosen.mst || row.mstDoiTuong,
+                                      diaChiDoiTuong: chosen.diaChi,
+                                      partnerSource: 'MANUAL',
+                                      needsPartnerReview: false,
+                                    });
+                                    checkAndOfferPropagation(row, chosen);
+                                  }}
+                                  className="mt-1 w-full max-w-[225px] h-6 px-1.5 text-[11px] border border-amber-300 bg-amber-50/70 text-slate-800 rounded focus:outline-none focus:border-blue-600"
+                                >
+                                  {row.partnerCandidates.map((cand) => (
+                                    <option key={cand.id} value={cand.maDoiTuong}>
+                                      {cand.maDoiTuong} — {cand.tenDoiTuong}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+
                             {row.needsPartnerReview && (
                               <div className="flex items-center gap-1.5 pt-0.5">
                                 <button
                                   type="button"
-                                  onClick={() =>
+                                  onClick={() => {
                                     onUpdateRow(row.id, {
                                       needsPartnerReview: false,
                                       partnerSource: 'MANUAL',
-                                    })
-                                  }
+                                    });
+                                    const approvedPartner = partnerByCode.get(
+                                      row.maDoiTuong.trim().toUpperCase()
+                                    );
+                                    if (approvedPartner) {
+                                      checkAndOfferPropagation(row, approvedPartner);
+                                    }
+                                  }}
                                   className="h-6 px-2 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded"
                                 >
                                   Duyệt mã
@@ -826,13 +1006,17 @@ export function ReconciliationTable({
                           key={p.id}
                           type="button"
                           onClick={() => {
+                            const targetRow = editingPartnerRow;
                             void onAssignPartnerToRow({
-                              rowId: editingPartnerRow.id,
+                              rowId: targetRow.id,
                               partner: p,
                               saveAsRule: saveRuleChecked,
                               ruleMatchType,
                               rulePattern,
-                            }).then(() => setEditingPartnerRow(null));
+                            }).then(() => {
+                              setEditingPartnerRow(null);
+                              checkAndOfferPropagation(targetRow, p);
+                            });
                           }}
                           className="w-full text-left px-3.5 py-2.5 hover:bg-blue-50/60 transition-colors"
                         >

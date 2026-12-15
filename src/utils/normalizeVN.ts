@@ -8,6 +8,7 @@ export function removeDiacritics(raw: unknown): string {
 }
 
 const NOISE_PHRASES = [
+  'DOANH NGHIEP TU NHAN',
   'MOT THANH VIEN',
   'XUAT NHAP KHAU',
   'THUONG MAI',
@@ -15,6 +16,7 @@ const NOISE_PHRASES = [
   'CO PHAN',
   'DICH VU',
   'CONG TY',
+  'DNTN',
   'TNHH',
   'CTY',
   'MTV',
@@ -247,7 +249,91 @@ export function calculateCompanyMatchScore(
   return Math.min(99, Math.round(combined * 100));
 }
 
+/**
+ * Tính điểm khớp giữa cụm tên đối tác trích xuất (`counterpartyHint`) và tên lõi đối tượng (`partnerCoreName`).
+ * Hỗ trợ cả tên ngắn (VD: "5T", "ATCHI", "NIKKO", "NAM HAI", "VINH PHU", "QING CAO", "DAI PHAT", "NAM THINH"):
+ * 1) `partnerCoreName` chứa trọn vẹn cụm `hint` (whole-word/phrase) -> 100 điểm
+ * 2) Dạng ghép liền không dấu cách (hint >= 4 ký tự) -> 96 điểm
+ * 3) Độ tương đồng token (Jaccard / Dice) >= 70% -> 70..95 điểm
+ */
+export function calculateHintPartnerScore(
+  counterpartyHint: string,
+  partnerNameOrCore: string
+): number {
+  const hint = normalizeCompanyName(counterpartyHint) || normalizeTextUpper(counterpartyHint);
+  const core = normalizeCompanyName(partnerNameOrCore) || normalizeTextUpper(partnerNameOrCore);
+  if (!hint || !core || hint.length < 2) return 0;
+
+  // 1. Exact equality or whole-phrase containment (handles short names like "5T", "ATCHI", "VINH PHU")
+  if (core === hint) return 100;
+  if (` ${core} `.includes(` ${hint} `)) return 98;
+  if (core.length >= 4 && ` ${hint} `.includes(` ${core} `)) return 96;
+
+  // 2. Compact (no-space) inclusion for >= 4 chars (e.g. "QINGCAO" vs "QING CAO")
+  const compactHint = hint.replace(/\s+/g, '');
+  const compactCore = core.replace(/\s+/g, '');
+  if (compactHint.length >= 4 && compactCore.includes(compactHint)) {
+    return 95;
+  }
+  if (compactCore.length >= 4 && compactHint.includes(compactCore)) {
+    return 93;
+  }
+
+  // Short hints (< 4 chars like "5T") must match strictly by whole token above to avoid false positives
+  if (compactHint.length < 4) return 0;
+
+  // 3. Token Jaccard & Dice similarity
+  const hintTokens = hint.split(' ').filter(Boolean);
+  const coreTokens = core.split(' ').filter(Boolean);
+  if (hintTokens.length === 0 || coreTokens.length === 0) return 0;
+
+  const coreSet = new Set(coreTokens);
+  let matched = 0;
+  for (const ht of hintTokens) {
+    if (coreSet.has(ht)) {
+      matched += 1;
+    } else if (ht.length >= 4) {
+      for (const ct of coreTokens) {
+        if (ct.length >= 4 && diceSimilarity(ht, ct) >= 0.8) {
+          matched += 0.85;
+          break;
+        }
+      }
+    }
+  }
+
+  const unionSize = new Set([...hintTokens, ...coreTokens]).size;
+  const jaccard = unionSize > 0 ? matched / unionSize : 0;
+  const hintCoverage = matched / hintTokens.length;
+  const diceTokens = (2 * matched) / (hintTokens.length + coreTokens.length);
+
+  // Sliding window bigram Dice over partner core name
+  let bestWindowDice = diceSimilarity(hint, core);
+  const windowSize = hintTokens.length;
+  if (coreTokens.length > windowSize && windowSize >= 1) {
+    for (let i = 0; i <= coreTokens.length - windowSize; i++) {
+      const win = coreTokens.slice(i, i + windowSize).join(' ');
+      const d = diceSimilarity(hint, win);
+      if (d > bestWindowDice) bestWindowDice = d;
+    }
+  }
+
+  // If hint has >= 2 tokens, require strong coverage across hint tokens to avoid single-word collisions
+  if (hintTokens.length >= 2 && hintCoverage < 0.65 && bestWindowDice < 0.72) {
+    return Math.round(Math.max(jaccard, diceTokens) * 65);
+  }
+
+  const bestScore = Math.max(
+    jaccard,
+    diceTokens,
+    bestWindowDice,
+    hintCoverage >= 0.85 ? 0.72 + 0.2 * bestWindowDice : 0
+  );
+  return Math.min(94, Math.round(bestScore * 100));
+}
+
 export function isOrganizationMst(mst: string): boolean {
   const digits = mst.replace(/[^0-9]/g, '');
   return digits.length === 10 || digits.length === 13;
 }
+

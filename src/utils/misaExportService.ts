@@ -28,6 +28,8 @@ function partnerSourceLabel(source: ReconciledRow['partnerSource'], confidence?:
       return 'Ưu tiên 1: MST Hóa đơn';
     case 'RULE_COMPANY':
       return 'Ưu tiên 2: Quy tắc công ty';
+    case 'HINT_NAME_AUTO':
+      return `Ưu tiên 3A: Khớp tên đối tác (${confidence ?? 100}%)`;
     case 'FUZZY_NAME':
       return `Ưu tiên 3: Tên gần đúng (${confidence ?? 0}%)`;
     case 'MANUAL':
