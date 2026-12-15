@@ -10,6 +10,7 @@
         --navy: #0f2347;
         --blue: #1d4ed8;
         --emerald: #047857;
+        --teal: #0f766e;
         --amber: #b45309;
         --red: #b91c1c;
         --text: #0f172a;
@@ -27,7 +28,7 @@
         font-size: 14px;
       }
       .wrap {
-        max-width: 920px;
+        max-width: 940px;
         margin: 32px auto;
         background: #ffffff;
         border: 1px solid var(--border);
@@ -72,24 +73,24 @@
       }
       h1 {
         margin: 0 0 8px;
-        font-size: 26px;
+        font-size: 25px;
         line-height: 1.25;
         color: var(--navy);
       }
       .subtitle {
         margin: 0;
         color: var(--muted);
-        font-size: 14px;
+        font-size: 13.5px;
       }
       h2 {
-        margin: 32px 0 12px;
+        margin: 30px 0 12px;
         font-size: 18px;
         color: var(--navy);
         border-bottom: 1px solid var(--border);
         padding-bottom: 6px;
       }
       h3 {
-        margin: 20px 0 8px;
+        margin: 18px 0 8px;
         font-size: 15px;
         color: #1e293b;
       }
@@ -116,6 +117,17 @@
         background: #fffbeb;
         border-color: #fde68a;
         color: #78350f;
+      }
+      .callout-teal {
+        background: #f0fdfa;
+        border-color: #99f6e4;
+        color: #134e4a;
+      }
+      .grid-2 {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 12px;
+        margin: 14px 0;
       }
       .grid-3 {
         display: grid;
@@ -160,10 +172,12 @@
         color: var(--muted);
         display: flex;
         justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
       }
       @media (max-width: 720px) {
         .wrap { margin: 0; border-radius: 0; padding: 24px 18px; }
-        .grid-3 { grid-template-columns: 1fr; }
+        .grid-2, .grid-3 { grid-template-columns: 1fr; }
       }
       @media print {
         body { background: #fff; font-size: 12.5px; }
@@ -181,156 +195,157 @@
       </div>
 
       <header class="doc-header">
-        <div class="kicker">Tài liệu hướng dẫn sử dụng dành cho Kế toán doanh nghiệp &amp; Kế toán dịch vụ</div>
+        <div class="kicker">Tài liệu hướng dẫn sử dụng — Dành cho Kế toán doanh nghiệp &amp; Đại lý thuế</div>
         <h1>Sổ Ngân Hàng Pro — Đối Chiếu Sao Kê &amp; Xuất Import MISA / Smart Pro</h1>
         <p class="subtitle">
-          Ứng dụng chạy 100% cục bộ trên trình duyệt (Local-First IndexedDB) · Chế độ kế toán TT99/2025, TT200, TT133 · Hỗ trợ Xuất/Nhập chuẩn MISA AMIS, MISA SME.NET &amp; Smart Pro.
+          Hỗ trợ song song 2 luồng (Lưu tại máy IndexedDB &amp; Online Firebase dùng chung) · Tải độc lập HĐ Mua vào / Bán ra · Tích hợp Google Drive · Chế độ kế toán TT99/2025, TT200, TT133 · MISA AMIS, MISA SME.NET &amp; Smart Pro.
         </p>
       </header>
 
-      <h2>01. Kiến trúc bảo mật cục bộ &amp; Nguyên tắc dữ liệu</h2>
-      <div class="grid-3">
+      <h2>01. Tổng quan &amp; 2 Luồng Lưu Trữ Song Song</h2>
+      <div class="grid-2">
         <div class="box">
-          <div class="box-title">100% Tại máy người dùng</div>
-          Đọc/ghi file Excel hoàn toàn bằng SheetJS trong trình duyệt, không gửi sao kê hay hóa đơn lên bất kỳ máy chủ nào.
+          <div class="box-title">Luồng 1 — Lưu tại máy (Cục bộ — Mặc định)</div>
+          Mở đường link là sử dụng ngay không cần đăng nhập. Dữ liệu đa công ty lưu trực tiếp trong trình duyệt (IndexedDB), đọc và xuất Excel hoàn toàn tại máy tính cá nhân. Có cảnh báo nhắc sao lưu định kỳ file <code>.json</code>.
         </div>
         <div class="box">
-          <div class="box-title">Lưu trữ dài hạn IndexedDB</div>
-          Lưu trữ hàng nghìn đối tượng, nhiều tài khoản ngân hàng và bảng quy tắc riêng cho từng doanh nghiệp theo MST.
-        </div>
-        <div class="box">
-          <div class="box-title">Sao lưu chủ động (.json)</div>
-          Xuất/khôi phục toàn bộ hoặc riêng 1 công ty dưới dạng file <code>.json</code> để chuyển máy hoặc lưu dự phòng.
+          <div class="box-title">Luồng 2 — Online dùng chung (Firebase Cloud Firestore)</div>
+          Dành cho nhóm kế toán nhiều máy cùng sử dụng chung dữ liệu. Đăng nhập bằng Gmail đã được quản trị viên cấp quyền để đồng bộ công ty, danh mục đối tượng, quy tắc ánh xạ, số chứng từ tự động và quản lý kho dữ liệu Firebase.
         </div>
       </div>
 
-      <h2>02. Khởi tạo Đa Công Ty &amp; Đồng bộ Danh mục ban đầu</h2>
+      <h2>02. Khởi tạo Đa Công Ty &amp; Đồng bộ Danh mục</h2>
       <ol>
         <li>
-          <strong>Chạy thử nhanh:</strong> Tại màn hình chào mừng lần đầu, bấm <strong>“Tạo 1 công ty dữ liệu mẫu”</strong> để trải nghiệm ngay toàn bộ luồng đối chiếu 3 tầng, 3 chốt kiểm soát lỗi và xuất file MISA AMIS.
+          <strong>Chạy thử nhanh với dữ liệu mẫu:</strong> Bấm <strong>“Tạo 1 công ty dữ liệu mẫu”</strong> (hoặc <em>Nạp nhanh phiên sao kê mẫu</em> ở Bước 1) để trải nghiệm đầy đủ Sao kê VCB + Bảng kê HĐ Mua vào + Bảng kê HĐ Bán ra (bao gồm cả dòng hóa đơn bị hủy/thay thế và dòng tổng cộng).
         </li>
         <li>
-          <strong>Thêm hồ sơ công ty thực tế:</strong> Bấm <strong>“+ Thêm công ty”</strong> → nhập <code>MST</code> (duy nhất), <code>Tên viết tắt</code>, <code>Tên đầy đủ</code> và chọn Chế độ kế toán <code>Thông tư 99/2025 (Mới nhất)</code> (TK 112 tiền gửi KKH, phí <code>6427</code>, lương <code>334</code>, phí/lệ phí <code>3339</code>), <code>Thông tư 200</code> hoặc <code>Thông tư 133</code>.
+          <strong>Thêm hồ sơ công ty:</strong> Vào <strong>Quản trị CT</strong> (hoặc chọn <em>+ Thêm công ty mới</em> trong danh sách công ty góc trên trái) → nhập <code>MST</code> (duy nhất), <code>Tên viết tắt</code> (để tự xóa tên công ty mình ở đầu diễn giải sao kê), <code>Tên đầy đủ</code> và chọn Chế độ kế toán <code>Thông tư 99/2025 (Mới nhất)</code>, <code>TT200</code> hoặc <code>TT133</code>.
         </li>
         <li>
-          <strong>Khai báo tài khoản ngân hàng:</strong> Vào <strong>Quản trị Công ty → Tài khoản Ngân hàng</strong>, nhập chính xác <code>Số tài khoản</code> khớp trên MISA AMIS / MISA SME / Smart Pro, tiền tố &amp; số chứng từ bắt đầu cho Báo Có (<code>NTT</code>) và Báo Nợ (<code>UNC</code>).
+          <strong>Khai báo tài khoản ngân hàng &amp; Bộ đếm chứng từ:</strong> Vào <strong>Quản trị CT → Tài khoản Ngân hàng</strong>, nhập chính xác <code>Số tài khoản</code>, tiền tố &amp; số chứng từ bắt đầu cho Báo Có (<code>NTT</code>), Báo Nợ (<code>UNC</code>), Phiếu Thu (<code>PT</code>) và Phiếu Chi (<code>PC</code>).
         </li>
         <li>
-          <strong>Đồng bộ Danh mục Đối tượng (MISA AMIS / MISA SME / Smart Pro <code>DMDT</code>):</strong> Tự nhận diện cấu trúc cột của cả 3 phần mềm kế toán. Chỉ cần nạp 1 lần cho mỗi công ty theo chế độ <em>Cập nhật bổ sung (Upsert)</em> hoặc <em>Thay thế toàn bộ</em>.
+          <strong>Đồng bộ Danh mục Đối tượng (MISA AMIS / MISA SME / Smart Pro <code>DMDT</code>):</strong> Tải file danh mục từ máy tính hoặc chọn trực tiếp từ <strong>Google Drive</strong> theo chế độ <em>Cập nhật bổ sung (Upsert)</em> hoặc <em>Thay thế toàn bộ</em>.
         </li>
       </ol>
       <div class="callout">
-        <strong>Cô lập dữ liệu đa công ty:</strong> Khi chuyển sang công ty khác bằng bộ chọn góc trên trái (<code>Tên viết tắt — MST</code>), ứng dụng lập tức xóa phiên đối chiếu đang mở và nạp đúng tài khoản ngân hàng, danh mục đối tượng, quy tắc ánh xạ của công ty mới chọn.
+        <strong>Cô lập dữ liệu tuyệt đối:</strong> Khi đổi công ty hoặc chuyển đổi giữa chế độ <em>Lưu tại máy ↔ Online</em>, ứng dụng tự động xóa trắng phiên đối chiếu cũ để tránh nhầm lẫn chứng từ giữa các doanh nghiệp.
       </div>
 
-      <h2>03. Quy trình Đối chiếu Sao kê 5 Bước</h2>
+      <h2>03. Quy trình Đối chiếu Sao kê 5 Bước (Nâng cấp 2 Bảng kê Hóa đơn)</h2>
 
-      <h3>Bước 1: Chọn Tài khoản &amp; Tải file kỳ đối chiếu</h3>
+      <h3>Bước 1: Chọn Tài khoản &amp; Nạp File (Sao kê + 2 Ô Hóa đơn 3A &amp; 3B)</h3>
       <ul>
-        <li>Chọn đúng tài khoản ngân hàng của công ty đang làm việc (hoặc bấm <em>Thêm nhanh tài khoản</em> ngay tại màn hình).</li>
-        <li>Tải lên <strong>File Sao kê Ngân hàng</strong> (<code>.xlsx</code>, <code>.xls</code>, <code>.csv</code>) và <strong>Bảng kê Hóa đơn Mua vào / Bán ra</strong>.</li>
-        <li>Có thể bấm <strong>“Từ khóa Tầng 1”</strong> để bổ sung/tùy chỉnh các từ khóa nhận diện phí, lãi, thuế, BHXH, lương, nộp/rút tiền, chuyển nội bộ.</li>
+        <li>Chọn tài khoản ngân hàng của công ty đang làm việc và tải lên <strong>File Sao kê Ngân hàng</strong> (<code>.xlsx</code>, <code>.xls</code>, <code>.csv</code>) từ máy tính hoặc từ <strong>Google Drive</strong>. Nếu file có nhiều sheet, có thể đổi sheet trực tiếp ngay trên ô tải file.</li>
+        <li><strong>Ô 3A — Bảng kê HĐ Mua vào (Đầu vào — Đối chiếu chi tiền):</strong> Có nút <em>Tải mẫu HĐ Mua vào</em>, chọn file từ máy tính hoặc Google Drive, tự động ưu tiên sheet chứa chữ <code>Mua</code>, cho phép đổi sheet và gỡ file (<code>X</code>).</li>
+        <li><strong>Ô 3B — Bảng kê HĐ Bán ra (Đầu ra — Đối chiếu thu tiền):</strong> Có nút <em>Tải mẫu HĐ Bán ra</em>, chọn file từ máy tính hoặc Google Drive, tự động ưu tiên sheet chứa chữ <code>Ban</code>, cho phép đổi sheet và gỡ file (<code>X</code>).</li>
+        <li>Cả 2 ô hóa đơn đều không bắt buộc: kế toán có thể tải lên cả 2 file, chỉ 1 file Mua vào, chỉ 1 file Bán ra hoặc bỏ qua cả 2.</li>
       </ul>
 
-      <h3>Bước 2: Tự động Nhận diện Cột Sao kê</h3>
+      <h3>Bước 2: Ánh xạ Cột Độc lập, Tự cộng Tiền hàng + Thuế &amp; Lọc Hóa đơn Hủy</h3>
       <ul>
-        <li>Hệ thống tự động nhận diện cấu trúc của <strong>Vietcombank, ACB, BIDV, Sacombank, Techcombank, MB Bank, VietinBank, VPBank</strong> và các ngân hàng khác; tự cắt bỏ các dòng tiêu đề thừa phía trên và loại bỏ dòng <em>Số dư đầu/cuối kỳ, Tổng phát sinh, Chữ ký</em>.</li>
-        <li>Tích chọn <strong>“Lưu cấu hình ghép cột cho tài khoản này”</strong> để các kỳ sau tự động áp dụng lại mà không phải chỉnh tay.</li>
+        <li><strong>Sao kê ngân hàng:</strong> Tự nhận diện cấu trúc <strong>VCB, ACB, BIDV, Sacombank, Techcombank, MB Bank, VietinBank, VPBank</strong>; tự cắt dòng tiêu đề thừa và loại bỏ dòng <em>Số dư đầu/cuối kỳ, Tổng phát sinh</em>. Tích chọn lưu cấu hình cột để các kỳ sau tự áp dụng.</li>
+        <li><strong>Cấu hình cột riêng cho HĐ Mua vào &amp; HĐ Bán ra:</strong> Tự quét 15 dòng đầu để bỏ qua tiêu đề bảng kê xuất từ <code>hoadondientu.gdt.gov.vn</code>, MISA meInvoice, Viettel S-Invoice, VNPT Invoice, HTKK; ưu tiên đúng <em>MST/Tên người bán</em> (cho Mua vào) và <em>MST/Tên người mua</em> (cho Bán ra).</li>
+        <li><strong>Tùy chọn Tự cộng Tiền chưa thuế + Tiền thuế GTGT:</strong> Dùng khi bảng kê không có cột Tổng tiền thanh toán.</li>
+        <li><strong>Tự động lọc dòng rác &amp; hóa đơn không hợp lệ:</strong> Tự bỏ dòng <em>Tổng cộng</em>, chuẩn hóa bỏ số <code>0</code> ở đầu số hóa đơn và tự loại bỏ hóa đơn <em>Đã bị hủy / Đã bị thay thế / Xóa bỏ</em> (giữ nguyên <em>Hóa đơn thay thế</em> hợp lệ), kèm thông báo số lượng đã loại bỏ.</li>
       </ul>
 
-      <h3>Bước 3: Động cơ Đối chiếu 3 Tầng &amp; Ánh xạ Mã Đối tượng 3 Lớp</h3>
+      <h3>Bước 3: Tiền xử lý Diễn giải, Tách nhiều Số HĐ &amp; Đối chiếu 3 Tầng Khóa Chiều Tiền</h3>
       <table>
         <thead>
           <tr>
-            <th style="width: 24%;">Tầng / Lớp xử lý</th>
-            <th>Cơ chế hoạt động &amp; Thao tác kế toán</th>
+            <th style="width: 26%;">Cơ chế xử lý</th>
+            <th>Nguyên tắc hoạt động thực tế</th>
           </tr>
         </thead>
         <tbody>
           <tr>
+            <td><strong>Làm sạch diễn giải &amp; Trích tên đối tác</strong></td>
+            <td>Cắt sạch đuôi ngày giờ/mã trace ngân hàng (<code>-ddmmyy-hh:mm:ss ...</code>), loại bỏ tên công ty đang hạch toán ở đầu câu và trích xuất tên đối tác gợi ý (<code>counterpartyHint</code>).</td>
+          </tr>
+          <tr>
+            <td><strong>Tách nhiều số HĐ &amp; Tránh bẫy Hợp đồng</strong></td>
+            <td>Bắt cả hóa đơn lẻ lẫn danh sách nhiều hóa đơn (<code>HD 50</code>, <code>CAC HD 263, 264, 284</code>, <code>HD SO 10 &amp; 11</code>), tự xóa số <code>0</code> ở đầu; tự loại trừ <code>HD VAY / VAY XE / TIN DUNG / THUE / LAO DONG / KINH TE / NGUYEN TAC</code>.</td>
+          </tr>
+          <tr>
             <td><strong>Tầng 1: Không hóa đơn</strong></td>
-            <td>Tự động phân loại Phí NH, Lãi tiền gửi, Thuế NSNN, BHXH, Lương, Nộp tiền mặt, Rút tiền mặt, Chuyển khoản nội bộ.</td>
+            <td>Phân loại Phí NH, Lãi tiền gửi, Thuế NSNN, Trả nợ vay, BHXH, Lương, Nộp tiền mặt, Rút tiền mặt, Chuyển khoản nội bộ.</td>
           </tr>
           <tr>
-            <td><strong>Tầng 2: Khớp 1-1 chính xác</strong></td>
-            <td>Khớp giao dịch sao kê với 1 hóa đơn cùng chiều tiền (Thu ↔ Bán ra, Chi ↔ Mua vào) và bằng đúng số tiền. Nếu nhiều hóa đơn trùng tiền, ưu tiên: (a) chứa số hóa đơn, (b) khớp tên lõi, (c) ngày hóa đơn gần nhất ≤ ngày giao dịch.</td>
+            <td><strong>Tầng 2 &amp; 3: Khóa chặt chiều tiền</strong></td>
+            <td>HĐ <strong>Mua vào</strong> chỉ đối chiếu với <strong>Phát sinh Nợ (Chi tiền)</strong>; HĐ <strong>Bán ra</strong> chỉ đối chiếu với <strong>Phát sinh Có (Thu tiền)</strong>. Khớp 1-1 chính xác, gợi ý tổ hợp thanh toán gộp 1-nhiều và hỗ trợ gắn cờ đặt cọc / trả nhiều đợt.</td>
           </tr>
           <tr>
-            <td><strong>Tầng 3: Gợi ý gộp 1-nhiều</strong></td>
-            <td>Với giao dịch chưa khớp 1-1 nhưng đã nhận diện được đối tượng, chạy thuật toán tổ hợp tổng (Subset Sum an toàn) trên các hóa đơn chưa thanh toán của MST đó. Bấm <strong>“Xác nhận khớp”</strong> ngay tại dòng.</td>
-          </tr>
-          <tr>
-            <td><strong>Ánh xạ mã — Ưu tiên 1 (Xanh lá)</strong></td>
-            <td>Khớp chính xác qua <code>MST</code> từ hóa đơn đã đối chiếu. Độ tin cậy cao.</td>
-          </tr>
-          <tr>
-            <td><strong>Ánh xạ mã — Ưu tiên 2 (Xanh dương)</strong></td>
-            <td>Khớp theo bảng quy tắc riêng của công ty đã lưu trong IndexedDB (từ khóa diễn giải không dấu hoặc STK đối ứng nếu sao kê có xuất).</td>
-          </tr>
-          <tr>
-            <td><strong>Ánh xạ mã — Ưu tiên 3 (Vàng)</strong></td>
-            <td>So khớp tên lõi gần đúng (≥ 75%). Kế toán bấm <strong>“Duyệt mã”</strong> hoặc <strong>“Đổi mã”</strong>.</td>
+            <td><strong>Ánh xạ mã 3 lớp &amp; Học hàng loạt</strong></td>
+            <td>Ưu tiên 1 (Xanh lá — MST HĐ) → Ưu tiên 2 (Xanh dương — Quy tắc công ty) → Ưu tiên 3 (Xanh nhạt/Vàng — Khớp tên đối tác gợi ý). Hỗ trợ <em>Áp dụng cho các dòng tương tự</em> và <em>Học quy tắc hàng loạt</em>.</td>
           </tr>
         </tbody>
       </table>
-      <p>
-        <strong>Mẹo tăng tốc cho kỳ sau:</strong> Bấm <strong>“Học quy tắc hàng loạt”</strong> để trích xuất tên viết tắt đặc trưng hoặc STK đối ứng từ các dòng đã khớp chuẩn Ưu tiên 1 vào IndexedDB của công ty hiện tại. Với đối tượng mới chưa có trong danh mục, bấm <strong>“Tạo mới”</strong> ngay tại dòng — đối tượng sẽ lưu ngay vào IndexedDB và tự động tách ra sheet tạo mới khi xuất MISA.
-      </p>
 
-      <h3>Bước 4: Định khoản tự động (TT99 / TT200 / TT133) &amp; 3 Chốt Kiểm Soát Lỗi</h3>
-      <p>Hệ thống tự đề xuất cặp tài khoản theo chế độ kế toán (<code>TT99/2025</code>, <code>TT200/2014</code>, <code>TT133/2016</code>) và cho phép sửa trực tiếp trên từng dòng:</p>
+      <h3>Bước 4: Định khoản Tự động (TT99 / TT200 / TT133) &amp; 3 Chốt Kiểm Soát Lỗi</h3>
       <ul>
-        <li><strong>Thông tư 99/2025/TT-BTC (Mới nhất):</strong> TK <code>1121</code> (Tiền gửi không kỳ hạn), phí NH <code>6427 / 1121</code>, lương <code>334 / 1121</code>, lệ phí môn bài &amp; phí/lệ phí khác <code>3339 / 1121</code>, BHXH <code>3383 / 1121</code>.</li>
-        <li><strong>Chốt 1 — Đối chiếu số dư sao kê:</strong> Nhập <em>Số dư đầu kỳ</em> và <em>Số dư cuối kỳ (theo PDF ngân hàng)</em>. Hệ thống tự tính <code>Đầu kỳ + Tổng Có - Tổng Nợ</code> và báo đỏ nếu lệch khác 0.</li>
-        <li><strong>Chốt 2 — Bắt buộc mã công nợ:</strong> Báo lỗi đỏ mọi dòng có tài khoản bắt đầu bằng <code>131</code>, <code>331</code>, <code>141</code> nhưng trống Mã đối tượng hoặc mã chưa tồn tại trong danh mục.</li>
-        <li><strong>Chốt 3 — Cảnh báo rủi ro khấu trừ thuế:</strong> Cảnh báo vàng khi khoản chi khớp số tiền hóa đơn mua vào nhưng tên người thụ hưởng trên sao kê lệch hoàn toàn với tên người bán trên hóa đơn.</li>
+        <li><strong>Thông tư 99/2025/TT-BTC (Mới nhất):</strong> TK <code>1121</code> (Tiền gửi không kỳ hạn), phí NH <code>6427 / 1121</code>, lương <code>334 / 1121</code>, lệ phí môn bài &amp; phí/lệ phí khác <code>3339 / 1121</code>, trả nợ vay <code>341 / 1121</code>, BHXH <code>3383 / 1121</code>.</li>
+        <li><strong>Chốt 1 — Đối chiếu số dư PDF ngân hàng:</strong> Tự kiểm tra <code>Đầu kỳ + Tổng Có - Tổng Nợ = Cuối kỳ PDF</code>, báo đỏ ngay nếu có chênh lệch.</li>
+        <li><strong>Chốt 2 — Bắt buộc mã công nợ:</strong> Báo lỗi đỏ mọi dòng dùng TK <code>131</code>, <code>331</code>, <code>141</code> nhưng trống hoặc sai mã đối tượng.</li>
+        <li><strong>Chốt 3 — Cảnh báo rủi ro khấu trừ thuế GTGT:</strong> Cảnh báo khi lệnh chi khớp số tiền hóa đơn mua vào nhưng tên người thụ hưởng trên sao kê lệch hoàn toàn với tên người bán trên hóa đơn.</li>
       </ul>
 
-      <h3>Bước 5: Xuất Excel chuẩn Import vào MISA AMIS, MISA SME.NET &amp; Smart Pro</h3>
+      <h3>Bước 5: Xuất Excel, Tách Phiếu Thu/Chi (PT/PC) &amp; Lưu Google Drive</h3>
       <table>
         <thead>
           <tr>
-            <th style="width: 26%;">Phần mềm đích</th>
-            <th>Cấu trúc 5 Sheet xuất ra &amp; Cách Import</th>
+            <th style="width: 24%;">Phần mềm đích</th>
+            <th>Cấu trúc Sheet xuất ra &amp; Thứ tự Import</th>
           </tr>
         </thead>
         <tbody>
           <tr>
             <td><strong>MISA AMIS Kế toán</strong></td>
-            <td>Gồm <code>MISA_DM_KhachHang</code>, <code>MISA_DM_NhaCungCap</code> (import trước nếu có mới), <code>MISA_ThuTienGui_BaoCo</code>, <code>MISA_ChiTienGui_BaoNo</code> và <code>BaoCao_DoiChieu</code>.</td>
+            <td>Import trước <code>MISA_DM_KhachHang</code> &amp; <code>MISA_DM_NhaCungCap</code> (nếu có mới) → nạp <code>MISA_ThuTienGui_BaoCo</code>, <code>MISA_ChiTienGui_BaoNo</code> tại phân hệ Tiền gửi → nạp sheet <em>Phiếu Thu / Phiếu Chi tiền mặt</em> (nếu có giao dịch nộp/rút tiền mặt <code>1111 ↔ 1121</code>) tại phân hệ Tiền mặt.</td>
           </tr>
           <tr>
-            <td><strong>MISA SME.NET (Desktop)</strong></td>
-            <td>Gồm <code>SME_DM_KhachHang</code>, <code>SME_DM_NhaCungCap</code>, <code>SME_ThuTienGui</code>, <code>SME_ChiTienGui</code> (hỗ trợ cột <em>Hiển thị trên sổ</em>: <code>Sổ tài chính</code> / <code>Sổ quản trị</code>) và <code>BaoCao_DoiChieu</code>.</td>
+            <td><strong>MISA SME.NET</strong></td>
+            <td>Hỗ trợ cột <em>Hiển thị trên sổ</em> (<code>Sổ tài chính</code> / <code>Sổ quản trị</code>). Import <code>SME_DM_KhachHang</code>, <code>SME_DM_NhaCungCap</code> trước, sau đó nhập <code>SME_ThuTienGui</code>, <code>SME_ChiTienGui</code> và sheet Phiếu Thu/Chi tiền mặt (nếu có).</td>
           </tr>
           <tr>
-            <td><strong>Smart Pro (Năng Động)</strong></td>
-            <td>Gồm <code>SMARTPRO_DMDT_MOI</code> (nạp vào danh mục <code>DMDT</code> trước nếu có mới), <code>SMARTPRO_CHUNG_TU_GOC</code> (nhập thẳng bằng phím <strong>F8 → Nhập phát sinh từ Excel</strong>), tách sẵn <code>SMARTPRO_BAO_CO</code> (<code>BC</code>), <code>SMARTPRO_BAO_NO</code> (<code>BN</code>) và <code>BaoCao_DoiChieu</code>.</td>
+            <td><strong>Smart Pro</strong></td>
+            <td>Import <code>SMARTPRO_DMDT_MOI</code> vào <code>DMDT</code> trước (nếu có mới), sau đó bấm <strong>F8</strong> nạp trực tiếp <code>SMARTPRO_CHUNG_TU_GOC</code> hoặc các sheet tách riêng <code>BC / BN / PT / PC</code>.</td>
           </tr>
         </tbody>
       </table>
       <div class="callout callout-warn">
-        <strong>Quan trọng sau khi xuất Excel:</strong> Bấm <strong>“Cập nhật số chứng từ tiếp theo &amp; Lưu nhật ký kỳ đối chiếu”</strong> trong hộp thoại xuất Excel để kỳ sau tự đánh số chứng từ nối tiếp chính xác. Không mở file xuất ra rồi lưu đè thành CSV để tránh Excel làm mất số <code>0</code> ở đầu MST/STK.
+        <strong>Quan trọng sau khi xuất Excel:</strong> Bấm <strong>“Cập nhật số chứng từ tiếp theo &amp; Lưu nhật ký kỳ đối chiếu”</strong> để tự động nối số <code>NTT / UNC / PT / PC</code> sang kỳ sau. Bạn cũng có thể bấm <strong>Lưu lên Google Drive</strong> ngay trong hộp thoại xuất. Không mở file <code>.xlsx</code> rồi lưu đè thành CSV để tránh mất số <code>0</code> đầu MST/STK.
       </div>
 
-      <h2>04. Tùy chỉnh Giao diện &amp; Thương hiệu Riêng</h2>
+      <h2>04. Quản lý Kho Online, Phân quyền Gmail &amp; Dữ liệu Firebase</h2>
+      <div class="callout callout-teal">
+        <strong>Nút “Dữ liệu Firebase” (hiển thị trên thanh tiêu đề khi đang Online):</strong> Giúp quản trị viên và kế toán kiểm soát trực tiếp dữ liệu lưu trên Cloud mà không cần mở Firebase Console:
+        <ul>
+          <li><strong>Tab 1 — Tổng quan Dung lượng &amp; Công ty:</strong> Hiển thị 4 thẻ KPI dung lượng ước tính (UTF-8 + ~64B metadata) kèm thanh tiến trình so với trần <strong>1.024 MB (1 GiB)</strong> gói Spark (Xanh lá <code>&lt; 70%</code>, Vàng <code>70%–85%</code>, Đỏ <code>&gt; 85%</code>) và bảng phân bổ chi tiết từng công ty (hỗ trợ <em>Xem dữ liệu</em>, <em>Xuất JSON</em> riêng công ty, <em>Dọn nhật ký</em> cũ).</li>
+          <li><strong>Tab 2 — Tra cứu &amp; Dọn dẹp chi tiết:</strong> Chọn công ty bất kỳ để xem 4 danh mục (<em>Đối tượng</em>, <em>Quy tắc tự học</em>, <em>Tài khoản Ngân hàng</em>, <em>Nhật ký Đối chiếu</em>), tìm kiếm và xóa hàng loạt dữ liệu rác/trùng an toàn theo lô tối đa <strong>450 bản ghi/batch</strong>.</li>
+          <li><strong>Tối ưu lượt đọc:</strong> Chỉ truy vấn khi người dùng chủ động mở hộp thoại, dùng <code>getCountFromServer</code> (1 lượt đọc / 1.000 bản ghi) và lưu tạm số liệu trong phiên cho đến khi bấm <strong>Làm mới số liệu</strong>.</li>
+        </ul>
+      </div>
       <ul>
-        <li>Bấm nút <strong>“Giao diện”</strong> trên thanh điều hướng trên cùng để tùy chỉnh:</li>
-        <li><strong>Màu nền:</strong> 6 tông nền dịu mắt (Xám sáng, Trắng tinh khiết, Kem dịu mắt, Xanh sương nhẹ, Xanh ngọc dịu, Ghi trung tính) hoặc chọn bất kỳ mã màu tùy ý.</li>
-        <li><strong>Phông chữ &amp; Cỡ chữ:</strong> 5 bộ phông Web hiện đại + 5 phông hệ thống máy tính (<em>Segoe UI, Arial, Tahoma, Times New Roman, Calibri</em>) cùng 4 mức cỡ chữ (<code>14px</code> – <code>18px</code>).</li>
-        <li><strong>Logo &amp; Icon thương hiệu riêng:</strong> Đổi tên thương hiệu / đại lý thuế, tải lên hình ảnh Logo thanh tiêu đề và Icon riêng (tự động cập nhật Favicon trên tab trình duyệt).</li>
+        <li><strong>Quản lý Gmail (nút <code>QL Gmail</code> — dành cho Admin):</strong> Thêm mới, đổi vai trò (Thành viên / Quản trị viên), tạm khóa hoặc thu hồi quyền truy cập Kho Online cho từng tài khoản Gmail.</li>
       </ul>
 
-      <h2>05. Sao lưu, Khôi phục &amp; Câu hỏi thường gặp</h2>
+      <h2>05. Tùy chỉnh Giao diện &amp; Thương hiệu Riêng</h2>
       <ul>
-        <li><strong>Sao lưu dữ liệu:</strong> Vào <strong>Sao lưu / Khôi phục</strong> → tải file <code>.json</code> định kỳ (toàn bộ hoặc riêng 1 công ty). Khi đổi máy tính, chỉ cần dùng chức năng <strong>Khôi phục</strong> (chọn <em>Gộp</em> hoặc <em>Ghi đè</em>).</li>
-        <li><strong>Sao kê có nhiều dòng đầu bảng/logo ngân hàng:</strong> Không cần chỉnh sửa file Excel trước khi tải lên — bộ nhận diện tự động dò dòng tiêu đề trong 25 dòng đầu tiên và bỏ qua các dòng tổng cộng ở cuối bảng.</li>
-        <li><strong>Số tiền sao kê có dấu phẩy/chấm kiểu Anh/Việt hoặc số âm trong ngoặc đơn:</strong> Hệ thống tự chuẩn hóa bằng <code>parseBankAmount</code>.</li>
+        <li>Bấm biểu tượng <strong>Giao diện</strong> trên thanh tiêu đề để chọn 6 tông màu nền dịu mắt (hoặc mã màu tùy ý), 10 bộ phông chữ (5 phông Web + 5 phông hệ thống), 4 mức cỡ chữ (<code>14px – 18px</code>), đổi Tên thương hiệu và tải lên Logo / Icon riêng (tự cập nhật Favicon).</li>
+      </ul>
+
+      <h2>06. Sao lưu .json, Google Drive &amp; Câu hỏi thường gặp</h2>
+      <ul>
+        <li><strong>Chuyển dữ liệu giữa Lưu tại máy và Kho Online:</strong> Dùng nút <strong>Sao lưu</strong> để xuất file <code>.json</code> (toàn bộ hoặc từng công ty), sau đó chuyển chế độ và bấm <strong>Khôi phục (.json)</strong> theo kiểu <em>Gộp</em> hoặc <em>Ghi đè</em>.</li>
+        <li><strong>Kết nối Google Drive:</strong> Bấm nút <strong>Drive</strong> trên thanh tiêu đề để duyệt file sao kê/hóa đơn trực tiếp từ Google Drive hoặc lưu file sao lưu <code>.json</code> và Excel kết quả lên Drive.</li>
+        <li><strong>Số tiền sao kê có dấu phẩy/chấm kiểu Anh/Việt hoặc số âm trong ngoặc đơn:</strong> Hệ thống tự động chuẩn hóa chính xác về kiểu số trước khi tính số dư và xuất Excel.</li>
       </ul>
 
       <footer class="footer">
-        <span>Sổ Ngân Hàng Pro — Tài liệu Hướng dẫn Sử dụng</span>
-        <span>Hỗ trợ lưu trữ 100% cục bộ trên trình duyệt</span>
+        <span>Sổ Ngân Hàng Pro — Tài liệu Hướng dẫn Sử dụng (Bản cập nhật đầy đủ)</span>
+        <span>Hỗ trợ song song Lưu tại máy (IndexedDB) &amp; Online Firebase + Google Drive</span>
       </footer>
     </div>
   </body>
