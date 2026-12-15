@@ -17,9 +17,11 @@ import type {
   RuleMatchType,
 } from '../types';
 import { useStorage } from '../contexts/StorageContext';
+import type { MappingRuleInput } from '../services/storage/interfaces';
 import { removeDiacritics } from '../utils/normalizeVN';
 import { DEFAULT_KEYWORD_CONFIGS } from '../utils/reconciliationEngine';
 import { validateKeywordRulePattern } from '../utils/invoiceExtractor';
+import { RulesExcelActions, type RulesImportMode } from './RulesExcelActions';
 
 interface MappingRulesModalProps {
   isOpen: boolean;
@@ -145,6 +147,32 @@ export function MappingRulesModal({
     } finally {
       setCleaningInvalid(false);
     }
+  };
+
+  const handleImportRulesFromExcel = async (
+    items: Omit<MappingRuleInput, 'companyId'>[],
+    mode: RulesImportMode
+  ) => {
+    setError('');
+    setCleanupNotice('');
+    let deletedOldCount = 0;
+    if (mode === 'REPLACE') {
+      const incomingPatterns = new Set(items.map((it) => it.pattern.trim().toUpperCase()));
+      const toDelete = rules.filter((r) => !incomingPatterns.has(r.pattern.trim().toUpperCase()));
+      for (const oldRule of toDelete) {
+        await ruleRepo.deleteById(oldRule.id, company.id);
+        deletedOldCount++;
+      }
+    }
+    const savedCount = await ruleRepo.bulkUpsertRules(company.id, items);
+    await onRulesChanged();
+    setCleanupNotice(
+      mode === 'REPLACE'
+        ? `Đã thay thế quy tắc tự học từ Excel: lưu ${savedCount} quy tắc${
+            deletedOldCount > 0 ? ` và xóa ${deletedOldCount} quy tắc cũ` : ''
+          }.`
+        : `Đã nhập khẩu thành công ${savedCount} quy tắc tự học từ file Excel.`
+    );
   };
 
   const updateTier1Item = (index: number, patch: Partial<KeywordCategoryConfig>) => {
@@ -330,16 +358,34 @@ export function MappingRulesModal({
                 </div>
               </form>
 
-              {/* Search & List */}
+              {/* Search & Excel Actions */}
               <div className="space-y-2.5">
-                <div className="relative max-w-sm">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Tìm quy tắc theo từ khóa, STK hoặc mã đối tượng..."
-                    className="w-full h-8 pl-8 pr-3 text-xs border border-slate-200 rounded-md"
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="relative flex-1 min-w-[220px] max-w-sm">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="Tìm quy tắc theo từ khóa, STK hoặc mã đối tượng..."
+                      className="w-full h-8 pl-8 pr-3 text-xs border border-slate-200 rounded-md"
+                    />
+                  </div>
+
+                  <RulesExcelActions
+                    company={company}
+                    rules={rules}
+                    partners={partners}
+                    disabled={cleaningInvalid}
+                    onConfirmImport={handleImportRulesFromExcel}
+                    onExportSuccess={(msg) => {
+                      setError('');
+                      setCleanupNotice(msg);
+                    }}
+                    onError={(err, fallback) => {
+                      setCleanupNotice('');
+                      setError(err instanceof Error ? err.message : fallback);
+                    }}
                   />
                 </div>
 

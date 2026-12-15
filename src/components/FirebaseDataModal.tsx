@@ -25,6 +25,7 @@ import { useStorage } from '../contexts/StorageContext';
 import {
   cleanupCompanyCloudLogs,
   cloudBackupService,
+  cloudRuleRepo,
   deleteCloudLogsBatch,
   deleteCloudPartnersBatch,
   deleteCloudRulesBatch,
@@ -42,7 +43,9 @@ import {
   type CompanyCloudStats,
   type FirebaseUsageOverview,
 } from '../services/storage/cloud';
+import type { MappingRuleInput } from '../services/storage/interfaces';
 import { getQuotaUpgradeUrl, isQuotaExceededError } from '../services/firebase/errorHandler';
+import { RulesExcelActions, type RulesImportMode } from './RulesExcelActions';
 
 interface FirebaseDataModalProps {
   isOpen: boolean;
@@ -548,6 +551,50 @@ export function FirebaseDataModal({
       await onCloudDataMutated?.(companyId);
     } catch (err) {
       handleActionError(err, `Không thể xóa ${label} trên Firebase.`);
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleImportRulesFromExcel = async (
+    items: Omit<MappingRuleInput, 'companyId'>[],
+    mode: RulesImportMode
+  ) => {
+    if (!companyDetails) return;
+    const companyId = companyDetails.companyId;
+    setBusyAction(true);
+    setError(null);
+    setNotice(null);
+    try {
+      let deletedOldCount = 0;
+      if (mode === 'REPLACE') {
+        const incomingPatterns = new Set(items.map((it) => it.pattern.trim().toUpperCase()));
+        const toDeleteIds = companyDetails.mappingRules
+          .filter((r) => !incomingPatterns.has(r.pattern.trim().toUpperCase()))
+          .map((r) => r.id);
+        if (toDeleteIds.length > 0) {
+          deletedOldCount = await deleteCloudRulesBatch(companyId, toDeleteIds);
+        }
+      }
+
+      const savedCount = await cloudRuleRepo.bulkUpsertRules(companyId, items);
+      const freshRules = await cloudRuleRepo.listByCompany(companyId);
+      syncAfterCompanySubcollectionMutation(companyId, (prev) => ({
+        ...prev,
+        mappingRules: freshRules,
+      }));
+      setSelectedRuleIds(new Set());
+      setNotice(
+        mode === 'REPLACE'
+          ? `Đã thay thế quy tắc tự học trên Firebase: lưu ${savedCount} quy tắc từ Excel${
+              deletedOldCount > 0 ? ` và xóa ${deletedOldCount} quy tắc cũ` : ''
+            }.`
+          : `Đã nhập khẩu thành công ${savedCount} quy tắc tự học từ Excel lên Firebase Firestore.`
+      );
+      await onCloudDataMutated?.(companyId);
+    } catch (err) {
+      handleActionError(err, 'Không thể nhập khẩu quy tắc tự học lên Firebase.');
+      throw err;
     } finally {
       setBusyAction(false);
     }
@@ -1365,24 +1412,39 @@ export function FirebaseDataModal({
                           </span>
                         </div>
 
-                        {selectedRuleIds.size > 0 && (
-                          <button
-                            type="button"
-                            disabled={busyAction}
-                            onClick={() =>
-                              setBatchDeleteConfirm({
-                                entityType: 'RULES',
-                                companyId: companyDetails.companyId,
-                                ids: Array.from(selectedRuleIds),
-                                label: 'quy tắc đã chọn',
-                              })
-                            }
-                            className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-50 rounded-lg"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            Xóa đã chọn ({selectedRuleIds.size})
-                          </button>
-                        )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <RulesExcelActions
+                            company={selectedCompanyObj}
+                            rules={companyDetails.mappingRules}
+                            partners={companyDetails.partners}
+                            disabled={busyAction || loadingDetails}
+                            onConfirmImport={handleImportRulesFromExcel}
+                            onExportSuccess={(msg) => {
+                              setError(null);
+                              setNotice(msg);
+                            }}
+                            onError={handleActionError}
+                          />
+
+                          {selectedRuleIds.size > 0 && (
+                            <button
+                              type="button"
+                              disabled={busyAction}
+                              onClick={() =>
+                                setBatchDeleteConfirm({
+                                  entityType: 'RULES',
+                                  companyId: companyDetails.companyId,
+                                  ids: Array.from(selectedRuleIds),
+                                  label: 'quy tắc đã chọn',
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-50 rounded-lg"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Xóa đã chọn ({selectedRuleIds.size})
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       <div className="overflow-x-auto max-h-[420px]">
