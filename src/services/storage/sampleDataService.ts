@@ -9,7 +9,8 @@ export interface SampleSessionBundle {
   company: Company;
   bankAccount: BankAccount;
   rawStatementRows: unknown[][];
-  rawInvoiceRows: unknown[][];
+  rawBuyInvoiceRows: unknown[][];
+  rawSellInvoiceRows: unknown[][];
   openingBalance: number;
   expectedClosingBalance: number;
 }
@@ -182,6 +183,170 @@ export function buildSampleStatementRawRows(): unknown[][] {
   ];
 }
 
+export function buildSampleBuyInvoiceRawRows(): unknown[][] {
+  return [
+    ['BẢNG KÊ HÓA ĐƠN MUA VÀO — CỔNG HÓA ĐƠN ĐIỆN TỬ TỔNG CỤC THUẾ'],
+    ['Tên người nộp thuế: CÔNG TY TNHH THIẾT BỊ & GIẢI PHÁP VIỆT HƯNG — MST: 0109283746'],
+    ['Kỳ tính thuế: Tháng 11/2026'],
+    [],
+    [
+      'STT',
+      'Ký hiệu hóa đơn',
+      'Số hóa đơn',
+      'Ngày lập',
+      'MST người bán',
+      'Tên người bán',
+      'Tiền hàng chưa thuế',
+      'Tiền thuế GTGT',
+      'Tổng tiền thanh toán',
+      'Trạng thái hóa đơn',
+    ],
+    [
+      1,
+      '1C26TAP',
+      '0004521',
+      '02/11/2026',
+      '0107788991',
+      'Công ty Cổ phần Thiết bị An Phát',
+      29500000,
+      2950000,
+      32450000,
+      'Hóa đơn mới',
+    ],
+    [
+      2,
+      '1C26TDN',
+      '0008812',
+      '09/11/2026',
+      '0104455667',
+      'Công ty TNHH Vật liệu Đông Nam',
+      22000000,
+      2200000,
+      24200000,
+      'Hóa đơn mới',
+    ],
+    [
+      3,
+      '1C26TAP',
+      '0004522',
+      '10/11/2026',
+      '0107788991',
+      'Công ty Cổ phần Thiết bị An Phát',
+      15000000,
+      1500000,
+      16500000,
+      'Đã bị hủy',
+    ],
+    [
+      4,
+      '1C26TDN',
+      '0008890',
+      '26/11/2026',
+      '0104455667',
+      'Công ty TNHH Vật liệu Đông Nam',
+      18000000,
+      1800000,
+      19800000,
+      'Hóa đơn mới',
+    ],
+    ['', '', '', '', '', 'Tổng cộng', 84500000, 8450000, 92950000, ''],
+  ];
+}
+
+export function buildSampleSellInvoiceRawRows(): unknown[][] {
+  return [
+    ['BẢNG KÊ HÓA ĐƠN BÁN RA — CỔNG HÓA ĐƠN ĐIỆN TỬ TỔNG CỤC THUẾ'],
+    ['Tên người nộp thuế: CÔNG TY TNHH THIẾT BỊ & GIẢI PHÁP VIỆT HƯNG — MST: 0109283746'],
+    ['Kỳ tính thuế: Tháng 11/2026'],
+    [],
+    [
+      'STT',
+      'Ký hiệu hóa đơn',
+      'Số hóa đơn',
+      'Ngày lập',
+      'MST người mua',
+      'Tên người mua',
+      'Tiền hàng chưa thuế',
+      'Tiền thuế GTGT',
+      'Tổng tiền thanh toán',
+      'Trạng thái hóa đơn',
+    ],
+    [
+      1,
+      '1C26TVH',
+      '0000101',
+      '01/11/2026',
+      '0105678910',
+      'Công ty TNHH Thương mại Dịch vụ Minh Anh',
+      50000000,
+      5000000,
+      55000000,
+      'Hóa đơn mới',
+    ],
+    [
+      2,
+      '1C26TVH',
+      '0000098',
+      '20/10/2026',
+      '0312233445',
+      'Công ty Cổ phần Sao Mai Logistics',
+      16818182,
+      1681818,
+      18500000,
+      'Hóa đơn mới',
+    ],
+    [
+      3,
+      '1C26TVH',
+      '0000104',
+      '04/11/2026',
+      '0312233445',
+      'Công ty Cổ phần Sao Mai Logistics',
+      24090909,
+      2409091,
+      26500000,
+      'Hóa đơn mới',
+    ],
+    [
+      4,
+      '1C26TVH',
+      '0000107',
+      '20/11/2026',
+      '0109988776',
+      'Công ty TNHH Công nghệ Tân Tiến',
+      27000000,
+      2700000,
+      29700000,
+      'Đã bị thay thế',
+    ],
+    [
+      5,
+      '1C26TVH',
+      '0000108',
+      '21/11/2026',
+      '0109988776',
+      'Công ty TNHH Công nghệ Tân Tiến',
+      27000000,
+      2700000,
+      29700000,
+      'Hóa đơn thay thế',
+    ],
+    [
+      6,
+      '1C26TVH',
+      '0000112',
+      '27/11/2026',
+      '0105678910',
+      'Công ty TNHH Thương mại Dịch vụ Minh Anh',
+      37272727,
+      3727273,
+      41000000,
+      'Hóa đơn mới',
+    ],
+    ['', '', '', '', '', 'Tổng cộng', 182181818, 18218182, 200400000, ''],
+  ];
+}
+
 export function buildSampleInvoiceRawRows(): unknown[][] {
   return [
     ['MST', 'Tên đối tượng', 'Số hóa đơn', 'Ngày hóa đơn', 'Tổng tiền thanh toán', 'Loại'],
@@ -329,20 +494,35 @@ export async function createSampleCompanyAndData(
     company,
     bankAccount: vcbAccount,
     rawStatementRows: buildSampleStatementRawRows(),
-    rawInvoiceRows: buildSampleInvoiceRawRows(),
+    rawBuyInvoiceRows: buildSampleBuyInvoiceRawRows(),
+    rawSellInvoiceRows: buildSampleSellInvoiceRawRows(),
     openingBalance: 250000000,
     expectedClosingBalance: 296574000,
   };
 }
 
 export function downloadSampleExcelTemplate(
-  type: 'SAO_KE' | 'HOA_DON' | 'DM_DOI_TUONG' | 'SMARTPRO_DMDT'
+  type:
+    | 'SAO_KE'
+    | 'HOA_DON'
+    | 'HOA_DON_MUA_VAO'
+    | 'HOA_DON_BAN_RA'
+    | 'DM_DOI_TUONG'
+    | 'SMARTPRO_DMDT'
 ): void {
   const wb = XLSX.utils.book_new();
   if (type === 'SAO_KE') {
     const ws = XLSX.utils.aoa_to_sheet(buildSampleStatementRawRows());
     XLSX.utils.book_append_sheet(wb, ws, 'SaoKe_VCB');
     XLSX.writeFile(wb, 'Mau_SaoKe_VCB_Thang11.xlsx');
+  } else if (type === 'HOA_DON_MUA_VAO') {
+    const ws = XLSX.utils.aoa_to_sheet(buildSampleBuyInvoiceRawRows());
+    XLSX.utils.book_append_sheet(wb, ws, 'HD_MuaVao');
+    XLSX.writeFile(wb, 'Mau_BangKe_HD_MuaVao.xlsx');
+  } else if (type === 'HOA_DON_BAN_RA') {
+    const ws = XLSX.utils.aoa_to_sheet(buildSampleSellInvoiceRawRows());
+    XLSX.utils.book_append_sheet(wb, ws, 'HD_BanRa');
+    XLSX.writeFile(wb, 'Mau_BangKe_HD_BanRa.xlsx');
   } else if (type === 'HOA_DON') {
     const ws = XLSX.utils.aoa_to_sheet(buildSampleInvoiceRawRows());
     XLSX.utils.book_append_sheet(wb, ws, 'BangKe_HoaDon');

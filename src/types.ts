@@ -96,10 +96,17 @@ export interface InvoiceRecord {
   mst: string;
   tenDoiTuong: string;
   soHoaDon: string;
+  kyHieu?: string;
   ngayHoaDon: string; // dd/mm/yyyy
   ngayTimestamp: number;
   tongTien: number;
   loai: InvoiceDirection;
+}
+
+export interface InvoiceSessionStats {
+  buyCount: number;
+  sellCount: number;
+  excludedCancelledCount: number;
 }
 
 export interface ParsedStatementRow {

@@ -1,15 +1,29 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, ArrowLeft, CheckCircle2, Play, Sparkles } from 'lucide-react';
-import type { BankAccount, ColumnMappingConfig } from '../types';
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowLeft,
+  ArrowUpRight,
+  CheckCircle2,
+  Filter,
+  Play,
+  Sparkles,
+} from 'lucide-react';
+import type { BankAccount, ColumnMappingConfig, InvoiceDirection } from '../types';
 import {
   detectBankStatementStructure,
   type StandardStatementField,
 } from '../utils/bankStatementDetector';
 import {
   detectInvoiceColumns,
+  detectInvoiceColumnsAtRow,
+  extractInvoicesDetailed,
+  type InvoiceAmountMode,
   type InvoiceField,
+  type InvoiceMappingConfig,
   type RawSheetData,
 } from '../utils/excelParsers';
+import { formatCurrencyVN } from '../utils/normalizeVN';
 
 const STATEMENT_FIELD_META: {
   key: StandardStatementField;
@@ -29,24 +43,58 @@ const STATEMENT_FIELD_META: {
   { key: 'counterpartyBank', label: 'Ngân hàng đối ứng' },
 ];
 
-const INVOICE_FIELD_META: { key: InvoiceField; label: string; required?: boolean }[] = [
-  { key: 'mst', label: 'Mã số thuế (MST) (*)', required: true },
-  { key: 'tenDoiTuong', label: 'Tên đối tượng (*)', required: true },
-  { key: 'soHoaDon', label: 'Số hóa đơn (*)', required: true },
-  { key: 'ngayHoaDon', label: 'Ngày hóa đơn' },
-  { key: 'tongTien', label: 'Tổng tiền thanh toán (*)', required: true },
-  { key: 'loai', label: 'Loại (Mua vào / Bán ra)' },
-];
+function getInvoiceFieldMeta(
+  direction: InvoiceDirection,
+  amountMode: InvoiceAmountMode
+): { key: InvoiceField; label: string; required?: boolean }[] {
+  const isBuy = direction === 'MUA_VAO';
+  const base: { key: InvoiceField; label: string; required?: boolean }[] = [
+    {
+      key: 'mst',
+      label: isBuy ? 'MST người bán / NCC (*)' : 'MST người mua / KH (*)',
+      required: true,
+    },
+    {
+      key: 'tenDoiTuong',
+      label: isBuy ? 'Tên người bán / NCC (*)' : 'Tên người mua / KH (*)',
+      required: true,
+    },
+    { key: 'soHoaDon', label: 'Số hóa đơn (*)', required: true },
+    { key: 'kyHieu', label: 'Ký hiệu hóa đơn (tùy chọn)' },
+    { key: 'ngayHoaDon', label: 'Ngày hóa đơn' },
+  ];
+
+  if (amountMode === 'SUM_NET_AND_VAT') {
+    base.push(
+      { key: 'tienChuaThue', label: 'Tiền hàng chưa thuế (*)', required: true },
+      { key: 'tienThueGtgt', label: 'Tiền thuế GTGT' }
+    );
+  } else {
+    base.push({
+      key: 'tongTien',
+      label: 'Tổng tiền thanh toán (*)',
+      required: true,
+    });
+  }
+
+  base.push({
+    key: 'trangThai',
+    label: 'Trạng thái hóa đơn (lọc hủy/thay thế)',
+  });
+
+  return base;
+}
 
 interface ColumnMapperProps {
   bankAccount: BankAccount;
   statementFile: RawSheetData;
-  invoiceFile: RawSheetData | null;
+  buyInvoiceFile: RawSheetData | null;
+  sellInvoiceFile: RawSheetData | null;
   onBack: () => void;
   onConfirmAndReconcile: (params: {
     statementConfig: ColumnMappingConfig;
-    invoiceHeaderRowIndex: number;
-    invoiceColumnMap: Partial<Record<InvoiceField, number>>;
+    buyInvoiceConfig: InvoiceMappingConfig | null;
+    sellInvoiceConfig: InvoiceMappingConfig | null;
     saveMappingToAccount: boolean;
   }) => Promise<void>;
 }
@@ -64,7 +112,8 @@ function colLetter(idx: number): string {
 export function ColumnMapper({
   bankAccount,
   statementFile,
-  invoiceFile,
+  buyInvoiceFile,
+  sellInvoiceFile,
   onBack,
   onConfirmAndReconcile,
 }: ColumnMapperProps) {
@@ -94,7 +143,8 @@ export function ColumnMapper({
         }
       }
       return {
-        headerRowIndex: autoDetected.confidence > 0 ? autoDetected.headerRowIndex : saved.headerRowIndex,
+        headerRowIndex:
+          autoDetected.confidence > 0 ? autoDetected.headerRowIndex : saved.headerRowIndex,
         columnMap: mergedMap,
         usedSavedConfig: true,
       };
@@ -113,14 +163,30 @@ export function ColumnMapper({
   );
   const [saveToBankAccount, setSaveToBankAccount] = useState(true);
 
-  // Invoice auto-detection
-  const autoInv = useMemo(
-    () => (invoiceFile ? detectInvoiceColumns(invoiceFile.rows) : null),
-    [invoiceFile]
+  // Independent Buy Invoice auto-detection
+  const autoBuy = useMemo(
+    () => (buyInvoiceFile ? detectInvoiceColumns(buyInvoiceFile.rows, 'MUA_VAO') : null),
+    [buyInvoiceFile]
   );
-  const [invHeaderRow, setInvHeaderRow] = useState<number>(autoInv?.headerRowIndex ?? 0);
-  const [invMap, setInvMap] = useState<Partial<Record<InvoiceField, number>>>(
-    autoInv?.columnMap ?? {}
+  const [buyConfig, setBuyConfig] = useState<InvoiceMappingConfig>({
+    headerRowIndex: autoBuy?.headerRowIndex ?? 0,
+    columnMap: autoBuy?.columnMap ?? {},
+    amountMode: autoBuy?.amountMode ?? 'TOTAL_COLUMN',
+  });
+
+  // Independent Sell Invoice auto-detection
+  const autoSell = useMemo(
+    () => (sellInvoiceFile ? detectInvoiceColumns(sellInvoiceFile.rows, 'BAN_RA') : null),
+    [sellInvoiceFile]
+  );
+  const [sellConfig, setSellConfig] = useState<InvoiceMappingConfig>({
+    headerRowIndex: autoSell?.headerRowIndex ?? 0,
+    columnMap: autoSell?.columnMap ?? {},
+    amountMode: autoSell?.amountMode ?? 'TOTAL_COLUMN',
+  });
+
+  const [activeInvoiceTab, setActiveInvoiceTab] = useState<InvoiceDirection>(() =>
+    buyInvoiceFile ? 'MUA_VAO' : 'BAN_RA'
   );
   const [running, setRunning] = useState(false);
 
@@ -132,26 +198,56 @@ export function ColumnMapper({
     }));
   }, [statementFile.rows, stmtHeaderRow]);
 
-  const invHeaders = useMemo(() => {
-    if (!invoiceFile) return [];
-    const row = invoiceFile.rows[invHeaderRow] ?? [];
-    return row.map((cell, idx) => ({
-      idx,
-      label: `Cột ${colLetter(idx)}: ${String(cell ?? '').trim() || '(Trống)'}`,
-    }));
-  }, [invoiceFile, invHeaderRow]);
+  // Live preview extraction for Buy & Sell invoices
+  const buyPreview = useMemo(() => {
+    if (!buyInvoiceFile) return null;
+    return extractInvoicesDetailed(buyInvoiceFile.rows, buyConfig, 'MUA_VAO');
+  }, [buyInvoiceFile, buyConfig]);
+
+  const sellPreview = useMemo(() => {
+    if (!sellInvoiceFile) return null;
+    return extractInvoicesDetailed(sellInvoiceFile.rows, sellConfig, 'BAN_RA');
+  }, [sellInvoiceFile, sellConfig]);
 
   const liveWarnings = useMemo(() => {
     const w: string[] = [];
-    if (stmtMap.transactionDate === undefined) w.push('Thiếu cột Ngày giao dịch.');
-    if (stmtMap.description === undefined) w.push('Thiếu cột Diễn giải / Nội dung.');
+    if (stmtMap.transactionDate === undefined) w.push('Sao kê: Thiếu cột Ngày giao dịch.');
+    if (stmtMap.description === undefined) w.push('Sao kê: Thiếu cột Diễn giải / Nội dung.');
     const hasDC = stmtMap.debit !== undefined && stmtMap.credit !== undefined;
     const hasAmt = stmtMap.amount !== undefined;
     if (!hasDC && !hasAmt) {
-      w.push('Thiếu cặp cột Phát sinh Nợ / Phát sinh Có (hoặc cột Số tiền gộp).');
+      w.push('Sao kê: Thiếu cặp cột Phát sinh Nợ / Phát sinh Có (hoặc cột Số tiền gộp).');
     }
     return w;
   }, [stmtMap]);
+
+  const getInvoiceWarnings = (
+    file: RawSheetData | null,
+    cfg: InvoiceMappingConfig,
+    label: string
+  ): string[] => {
+    if (!file) return [];
+    const w: string[] = [];
+    if (cfg.amountMode === 'TOTAL_COLUMN' && cfg.columnMap.tongTien === undefined) {
+      w.push(`${label}: Chưa chọn cột Tổng tiền thanh toán (hoặc chuyển sang chế độ Tự cộng Tiền chưa thuế + Thuế GTGT).`);
+    }
+    if (cfg.amountMode === 'SUM_NET_AND_VAT' && cfg.columnMap.tienChuaThue === undefined) {
+      w.push(`${label}: Chưa chọn cột Tiền hàng chưa thuế để cộng với Thuế GTGT.`);
+    }
+    if (cfg.columnMap.soHoaDon === undefined) {
+      w.push(`${label}: Nên chọn cột Số hóa đơn để khớp chính xác theo số HĐ.`);
+    }
+    return w;
+  };
+
+  const buyWarnings = useMemo(
+    () => getInvoiceWarnings(buyInvoiceFile, buyConfig, 'HĐ Mua vào'),
+    [buyInvoiceFile, buyConfig]
+  );
+  const sellWarnings = useMemo(
+    () => getInvoiceWarnings(sellInvoiceFile, sellConfig, 'HĐ Bán ra'),
+    [sellInvoiceFile, sellConfig]
+  );
 
   const canRun = liveWarnings.length === 0;
 
@@ -166,14 +262,266 @@ export function ColumnMapper({
           detectedBankCode: autoDetected.detectedBankCode,
           detectedBankName: autoDetected.detectedBankName,
         },
-        invoiceHeaderRowIndex: invHeaderRow,
-        invoiceColumnMap: invMap,
+        buyInvoiceConfig: buyInvoiceFile ? buyConfig : null,
+        sellInvoiceConfig: sellInvoiceFile ? sellConfig : null,
         saveMappingToAccount: saveToBankAccount,
       });
     } finally {
       setRunning(false);
     }
   };
+
+  const renderInvoiceMappingPanel = (params: {
+    direction: InvoiceDirection;
+    file: RawSheetData;
+    config: InvoiceMappingConfig;
+    onChangeConfig: (next: InvoiceMappingConfig) => void;
+    preview: ReturnType<typeof extractInvoicesDetailed> | null;
+    warnings: string[];
+  }) => {
+    const isBuy = params.direction === 'MUA_VAO';
+    const headerRow = params.file.rows[params.config.headerRowIndex] ?? [];
+    const headers = headerRow.map((cell, idx) => ({
+      idx,
+      label: `Cột ${colLetter(idx)}: ${String(cell ?? '').trim() || '(Trống)'}`,
+    }));
+    const fieldsMeta = getInvoiceFieldMeta(params.direction, params.config.amountMode);
+    const validInvoices = params.preview?.invoices ?? [];
+    const excludedCancelled = params.preview?.excludedCancelledCount ?? 0;
+
+    return (
+      <div className="space-y-4">
+        {/* Panel Top Meta */}
+        <div className="flex flex-wrap items-start justify-between gap-4 pb-3 border-b border-slate-100">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              {isBuy ? (
+                <ArrowUpRight className="w-4 h-4 text-rose-600 shrink-0" />
+              ) : (
+                <ArrowDownLeft className="w-4 h-4 text-emerald-600 shrink-0" />
+              )}
+              <h3 className="text-sm font-semibold text-slate-900">
+                {isBuy ? 'Cấu hình cột HĐ Mua vào' : 'Cấu hình cột HĐ Bán ra'}:{' '}
+                <span className="font-normal text-slate-700">{params.file.fileName}</span>
+              </h3>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+              <span>
+                Sheet: <strong className="text-slate-900">{params.file.selectedSheet}</strong>
+              </span>
+              <span className="text-slate-300">·</span>
+              <span className={isBuy ? 'text-rose-700 font-medium' : 'text-emerald-700 font-medium'}>
+                {isBuy
+                  ? 'Gán mặc định: MUA_VAO (Đối chiếu Phát sinh Nợ — Chi tiền)'
+                  : 'Gán mặc định: BAN_RA (Đối chiếu Phát sinh Có — Thu tiền)'}
+              </span>
+              <span className="text-slate-300">·</span>
+              <span>
+                Hợp lệ:{' '}
+                <strong className="font-mono tabular-nums text-slate-900">
+                  {validInvoices.length}
+                </strong>{' '}
+                hóa đơn
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs">
+            <label className="text-slate-600 whitespace-nowrap">Dòng tiêu đề cột:</label>
+            <select
+              value={params.config.headerRowIndex}
+              onChange={(e) => {
+                const nextRow = Number(e.target.value);
+                const reDetected = detectInvoiceColumnsAtRow(
+                  params.file.rows,
+                  nextRow,
+                  params.direction
+                );
+                params.onChangeConfig({
+                  headerRowIndex: nextRow,
+                  columnMap: reDetected.columnMap,
+                  amountMode: reDetected.amountMode,
+                });
+              }}
+              className="h-8 px-2.5 border border-slate-200 rounded-md bg-white font-mono text-xs max-w-[300px]"
+            >
+              {params.file.rows.slice(0, 15).map((r, idx) => (
+                <option key={idx} value={idx}>
+                  Dòng {idx + 1}: {r.filter(Boolean).slice(0, 3).join(' | ').slice(0, 48) || '(Trống)'}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Excluded Cancelled/Replaced Notice & Warnings */}
+        {excludedCancelled > 0 && (
+          <div className="flex items-center gap-2 px-3.5 py-2 text-xs text-blue-900 bg-blue-50 border border-blue-200 rounded-lg">
+            <Filter className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+            <span>
+              Đã tự động loại bỏ{' '}
+              <strong className="font-mono tabular-nums">{excludedCancelled}</strong> hóa đơn
+              hủy/thay thế (và các dòng tổng cộng cuối bảng).
+            </span>
+          </div>
+        )}
+
+        {params.warnings.length > 0 && (
+          <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 space-y-1">
+            {params.warnings.map((w, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                <span>{w}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Amount Calculation Mode Selector */}
+        <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-slate-50 border border-slate-200 rounded-lg">
+          <div className="text-xs font-medium text-slate-700">
+            Cách lấy Tổng tiền thanh toán trên bảng kê:
+          </div>
+          <div className="flex flex-wrap items-center gap-4 text-xs">
+            <label className="flex items-center gap-1.5 cursor-pointer text-slate-800">
+              <input
+                type="radio"
+                name={`amountMode_${params.direction}`}
+                checked={params.config.amountMode === 'TOTAL_COLUMN'}
+                onChange={() =>
+                  params.onChangeConfig({
+                    ...params.config,
+                    amountMode: 'TOTAL_COLUMN',
+                  })
+                }
+                className="text-blue-700"
+              />
+              <span>Dùng cột Tổng tiền thanh toán</span>
+            </label>
+            <label className="flex items-center gap-1.5 cursor-pointer text-slate-800">
+              <input
+                type="radio"
+                name={`amountMode_${params.direction}`}
+                checked={params.config.amountMode === 'SUM_NET_AND_VAT'}
+                onChange={() =>
+                  params.onChangeConfig({
+                    ...params.config,
+                    amountMode: 'SUM_NET_AND_VAT',
+                  })
+                }
+                className="text-blue-700"
+              />
+              <span>Tự cộng Tiền chưa thuế + Tiền thuế GTGT</span>
+            </label>
+          </div>
+        </div>
+
+        {/* Column Dropdowns */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {fieldsMeta.map((field) => (
+            <div key={field.key}>
+              <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                {field.label}
+              </label>
+              <select
+                value={params.config.columnMap[field.key] ?? ''}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const nextMap = { ...params.config.columnMap };
+                  if (val === '') delete nextMap[field.key];
+                  else nextMap[field.key] = Number(val);
+                  params.onChangeConfig({
+                    ...params.config,
+                    columnMap: nextMap,
+                  });
+                }}
+                className={`w-full h-8 px-2.5 text-xs border rounded-md bg-white ${
+                  field.required && params.config.columnMap[field.key] === undefined
+                    ? 'border-amber-400 bg-amber-50/40'
+                    : 'border-slate-200'
+                }`}
+              >
+                <option value="">-- Không dùng / Chưa chọn --</option>
+                {headers.map((h) => (
+                  <option key={h.idx} value={h.idx}>
+                    {h.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ))}
+        </div>
+
+        {/* Live Parsed Invoice Preview */}
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-medium text-slate-600">
+            Xem trước dữ liệu sau khi làm sạch (5 hóa đơn hợp lệ đầu tiên — số 0 đầu số HĐ đã tự chuẩn hóa):
+          </div>
+          <div className="border border-slate-200 rounded-lg overflow-x-auto">
+            <table className="w-full text-left border-collapse text-[11px]">
+              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                <tr>
+                  <th className="py-1.5 px-2.5 font-medium">Ký hiệu</th>
+                  <th className="py-1.5 px-2.5 font-medium">Số HĐ</th>
+                  <th className="py-1.5 px-2.5 font-medium">Ngày HĐ</th>
+                  <th className="py-1.5 px-2.5 font-medium">
+                    {isBuy ? 'MST người bán' : 'MST người mua'}
+                  </th>
+                  <th className="py-1.5 px-2.5 font-medium">
+                    {isBuy ? 'Tên người bán' : 'Tên người mua'}
+                  </th>
+                  <th className="py-1.5 px-2.5 font-medium text-right">Tổng tiền thanh toán</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {validInvoices.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-4 text-center text-slate-400">
+                      Chưa đọc được hóa đơn hợp lệ nào. Hãy kiểm tra lại Dòng tiêu đề cột và cột Tổng tiền.
+                    </td>
+                  </tr>
+                ) : (
+                  validInvoices.slice(0, 5).map((inv) => (
+                    <tr key={inv.id} className="hover:bg-slate-50">
+                      <td className="py-1.5 px-2.5 font-mono text-slate-500 whitespace-nowrap">
+                        {inv.kyHieu || '—'}
+                      </td>
+                      <td className="py-1.5 px-2.5 font-mono font-semibold text-slate-900 whitespace-nowrap">
+                        {inv.soHoaDon || '—'}
+                      </td>
+                      <td className="py-1.5 px-2.5 font-mono text-slate-600 whitespace-nowrap">
+                        {inv.ngayHoaDon || '—'}
+                      </td>
+                      <td className="py-1.5 px-2.5 font-mono text-slate-700 whitespace-nowrap">
+                        {inv.mst || '—'}
+                      </td>
+                      <td className="py-1.5 px-2.5 max-w-xs truncate text-slate-800">
+                        {inv.tenDoiTuong || '—'}
+                      </td>
+                      <td
+                        className={`py-1.5 px-2.5 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
+                          isBuy ? 'text-rose-700' : 'text-emerald-700'
+                        }`}
+                      >
+                        {formatCurrencyVN(inv.tongTien)}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const hasBothInvoices = Boolean(buyInvoiceFile && sellInvoiceFile);
+  const currentInvoiceTab: InvoiceDirection = hasBothInvoices
+    ? activeInvoiceTab
+    : buyInvoiceFile
+    ? 'MUA_VAO'
+    : 'BAN_RA';
 
   return (
     <div className="max-w-6xl mx-auto space-y-5">
@@ -192,7 +540,19 @@ export function ColumnMapper({
               Nhận diện Cột Sao kê &amp; Bảng kê Hóa đơn
             </h1>
             <p className="text-xs text-slate-500">
-              Tài khoản <span className="font-mono font-medium text-slate-800">{bankAccount.soTaiKhoan}</span> · {bankAccount.tenNganHang}
+              Tài khoản{' '}
+              <span className="font-mono font-medium text-slate-800">{bankAccount.soTaiKhoan}</span>{' '}
+              · {bankAccount.tenNganHang}
+              {(buyPreview || sellPreview) && (
+                <>
+                  {' · '}
+                  <span className="text-slate-700 font-medium">
+                    HĐ Mua vào: <span className="font-mono tabular-nums">{buyPreview?.invoices.length ?? 0}</span>
+                    {' | '}
+                    HĐ Bán ra: <span className="font-mono tabular-nums">{sellPreview?.invoices.length ?? 0}</span>
+                  </span>
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -367,63 +727,70 @@ export function ColumnMapper({
         </div>
       </section>
 
-      {/* Invoice Mapping Panel (if uploaded) */}
-      {invoiceFile && (
+      {/* Independent Invoice Mapping Panels (Buy / Sell) */}
+      {(buyInvoiceFile || sellInvoiceFile) && (
         <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-4 pb-3 border-b border-slate-100">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900">
-                Bảng kê Hóa đơn: {invoiceFile.fileName}
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Tự động nhận diện cột hóa đơn để đối chiếu 1-1 và tổ hợp 1-nhiều.
-              </p>
-            </div>
-            <div className="flex items-center gap-2 text-xs">
-              <label className="text-slate-600">Dòng tiêu đề:</label>
-              <select
-                value={invHeaderRow}
-                onChange={(e) => setInvHeaderRow(Number(e.target.value))}
-                className="h-8 px-2.5 border border-slate-200 rounded-md bg-white font-mono text-xs"
+          {hasBothInvoices && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
+              <button
+                type="button"
+                onClick={() => setActiveInvoiceTab('MUA_VAO')}
+                className={`inline-flex items-center gap-2 h-9 px-3.5 text-xs font-semibold rounded-lg border transition-colors ${
+                  currentInvoiceTab === 'MUA_VAO'
+                    ? 'bg-rose-50 border-rose-300 text-rose-800'
+                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
               >
-                {invoiceFile.rows.slice(0, 15).map((r, idx) => (
-                  <option key={idx} value={idx}>
-                    Dòng {idx + 1}: {r.filter(Boolean).slice(0, 3).join(' | ').slice(0, 45)}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+                <ArrowUpRight className="w-3.5 h-3.5 text-rose-600" />
+                <span>Cấu hình cột HĐ Mua vào</span>
+                <span className="font-mono tabular-nums text-[11px] opacity-80">
+                  ({buyPreview?.invoices.length ?? 0})
+                </span>
+                {buyWarnings.length > 0 && (
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                )}
+              </button>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {INVOICE_FIELD_META.map((field) => (
-              <div key={field.key}>
-                <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                  {field.label}
-                </label>
-                <select
-                  value={invMap[field.key] ?? ''}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setInvMap((prev) => {
-                      const next = { ...prev };
-                      if (val === '') delete next[field.key];
-                      else next[field.key] = Number(val);
-                      return next;
-                    });
-                  }}
-                  className="w-full h-8 px-2.5 text-xs border border-slate-200 rounded-md bg-white"
-                >
-                  <option value="">-- Không dùng --</option>
-                  {invHeaders.map((h) => (
-                    <option key={h.idx} value={h.idx}>
-                      {h.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ))}
-          </div>
+              <button
+                type="button"
+                onClick={() => setActiveInvoiceTab('BAN_RA')}
+                className={`inline-flex items-center gap-2 h-9 px-3.5 text-xs font-semibold rounded-lg border transition-colors ${
+                  currentInvoiceTab === 'BAN_RA'
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <ArrowDownLeft className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Cấu hình cột HĐ Bán ra</span>
+                <span className="font-mono tabular-nums text-[11px] opacity-80">
+                  ({sellPreview?.invoices.length ?? 0})
+                </span>
+                {sellWarnings.length > 0 && (
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                )}
+              </button>
+            </div>
+          )}
+
+          {currentInvoiceTab === 'MUA_VAO' && buyInvoiceFile &&
+            renderInvoiceMappingPanel({
+              direction: 'MUA_VAO',
+              file: buyInvoiceFile,
+              config: buyConfig,
+              onChangeConfig: setBuyConfig,
+              preview: buyPreview,
+              warnings: buyWarnings,
+            })}
+
+          {currentInvoiceTab === 'BAN_RA' && sellInvoiceFile &&
+            renderInvoiceMappingPanel({
+              direction: 'BAN_RA',
+              file: sellInvoiceFile,
+              config: sellConfig,
+              onChangeConfig: setSellConfig,
+              preview: sellPreview,
+              warnings: sellWarnings,
+            })}
         </section>
       )}
     </div>

@@ -30,7 +30,18 @@ import {
 } from '../services/googleDrive/driveService';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
-export type DriveModalMode = 'BROWSE' | 'PICK_STATEMENT' | 'PICK_INVOICE' | 'PICK_PARTNER';
+export type DriveModalMode =
+  | 'BROWSE'
+  | 'PICK_STATEMENT'
+  | 'PICK_INVOICE_BUY'
+  | 'PICK_INVOICE_SELL'
+  | 'PICK_PARTNER';
+
+export type DriveSpreadsheetTarget =
+  | 'STATEMENT'
+  | 'INVOICE_BUY'
+  | 'INVOICE_SELL'
+  | 'PARTNER';
 
 interface GoogleDriveModalProps {
   isOpen: boolean;
@@ -39,7 +50,7 @@ interface GoogleDriveModalProps {
   hasDriveToken: boolean;
   onRequireReAuth: () => Promise<boolean>;
   onClose: () => void;
-  onSpreadsheetPicked?: (file: File, target: 'STATEMENT' | 'INVOICE' | 'PARTNER') => Promise<void>;
+  onSpreadsheetPicked?: (file: File, target: DriveSpreadsheetTarget) => Promise<void>;
   onRestoredFromDrive?: () => Promise<void>;
 }
 
@@ -131,11 +142,13 @@ export function GoogleDriveModal({
 
   if (!isOpen) return null;
 
-  const pickerTarget =
+  const pickerTarget: DriveSpreadsheetTarget | null =
     mode === 'PICK_STATEMENT'
       ? 'STATEMENT'
-      : mode === 'PICK_INVOICE'
-      ? 'INVOICE'
+      : mode === 'PICK_INVOICE_BUY'
+      ? 'INVOICE_BUY'
+      : mode === 'PICK_INVOICE_SELL'
+      ? 'INVOICE_SELL'
       : mode === 'PICK_PARTNER'
       ? 'PARTNER'
       : null;
@@ -143,8 +156,10 @@ export function GoogleDriveModal({
   const pickerTitle =
     mode === 'PICK_STATEMENT'
       ? 'Chọn File Sao kê Ngân hàng từ Google Drive'
-      : mode === 'PICK_INVOICE'
-      ? 'Chọn Bảng kê Hóa đơn từ Google Drive'
+      : mode === 'PICK_INVOICE_BUY'
+      ? 'Chọn Bảng kê HĐ Mua vào từ Google Drive'
+      : mode === 'PICK_INVOICE_SELL'
+      ? 'Chọn Bảng kê HĐ Bán ra từ Google Drive'
       : mode === 'PICK_PARTNER'
       ? 'Chọn Danh mục Đối tượng từ Google Drive'
       : 'Google Drive — Quản lý Tệp & Sao lưu Kế toán';

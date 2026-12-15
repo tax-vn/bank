@@ -20,6 +20,7 @@ import type {
   BankAccount,
   ColumnMappingConfig,
   Company,
+  InvoiceSessionStats,
   KeywordCategoryConfig,
   MappingRule,
   Partner,
@@ -31,15 +32,15 @@ import { useStorage } from './contexts/StorageContext';
 import { getUnsavedBackupChanges } from './services/storage/local/db';
 import { createSampleCompanyAndData } from './services/storage/sampleDataService';
 import {
-  extractInvoicesFromRows,
+  detectInvoiceColumns,
+  extractInvoicesDetailed,
   extractStatementRows,
   parsePartnerListFromRows,
   readExcelOrCsvFile,
-  type InvoiceField,
+  type InvoiceMappingConfig,
   type RawSheetData,
 } from './utils/excelParsers';
 import { detectBankStatementStructure, parseBankAmount } from './utils/bankStatementDetector';
-import { detectInvoiceColumns } from './utils/excelParsers';
 import {
   computeValidationSummary,
   confirmBatchMatchOnRow,
@@ -60,7 +61,11 @@ import { MappingRulesModal } from './components/MappingRulesModal';
 import { MisaExportModal } from './components/MisaExportModal';
 import { AppearanceModal } from './components/AppearanceModal';
 import { UserGuideModal } from './components/UserGuideModal';
-import { GoogleDriveModal, type DriveModalMode } from './components/GoogleDriveModal';
+import {
+  GoogleDriveModal,
+  type DriveModalMode,
+  type DriveSpreadsheetTarget,
+} from './components/GoogleDriveModal';
 import { AllowedUsersModal } from './components/AllowedUsersModal';
 import { OnlineStatusDialogs } from './components/OnlineStatusDialogs';
 import {
@@ -107,7 +112,13 @@ export default function App() {
   // Active reconciliation session (strictly cleared on company switch or storage mode switch!)
   const [stage, setStage] = useState<WorkspaceStage>('UPLOAD');
   const [statementFile, setStatementFile] = useState<RawSheetData | null>(null);
-  const [invoiceFile, setInvoiceFile] = useState<RawSheetData | null>(null);
+  const [buyInvoiceFile, setBuyInvoiceFile] = useState<RawSheetData | null>(null);
+  const [sellInvoiceFile, setSellInvoiceFile] = useState<RawSheetData | null>(null);
+  const [invoiceStats, setInvoiceStats] = useState<InvoiceSessionStats>({
+    buyCount: 0,
+    sellCount: 0,
+    excludedCancelledCount: 0,
+  });
   const [keywordConfigs, setKeywordConfigs] = useState<KeywordCategoryConfig[]>(
     DEFAULT_KEYWORD_CONFIGS
   );
@@ -144,7 +155,9 @@ export default function App() {
   const resetSessionState = useCallback(() => {
     setStage('UPLOAD');
     setStatementFile(null);
-    setInvoiceFile(null);
+    setBuyInvoiceFile(null);
+    setSellInvoiceFile(null);
+    setInvoiceStats({ buyCount: 0, sellCount: 0, excludedCancelledCount: 0 });
     setReconciledRows([]);
     setNewSessionPartners([]);
     setOpeningBalanceInput('0');
@@ -265,24 +278,34 @@ export default function App() {
     }
   };
 
-  const handleOpenDrivePicker = useCallback((target: 'STATEMENT' | 'INVOICE' | 'PARTNER') => {
+  const handleOpenDrivePicker = useCallback((target: DriveSpreadsheetTarget) => {
     setDriveModalMode(
       target === 'STATEMENT'
         ? 'PICK_STATEMENT'
-        : target === 'INVOICE'
-        ? 'PICK_INVOICE'
+        : target === 'INVOICE_BUY'
+        ? 'PICK_INVOICE_BUY'
+        : target === 'INVOICE_SELL'
+        ? 'PICK_INVOICE_SELL'
         : 'PICK_PARTNER'
     );
     setDriveModalOpen(true);
   }, []);
 
   const handleSpreadsheetPickedFromDrive = useCallback(
-    async (file: File, target: 'STATEMENT' | 'INVOICE' | 'PARTNER') => {
-      const raw = await readExcelOrCsvFile(file);
+    async (file: File, target: DriveSpreadsheetTarget) => {
+      const hint =
+        target === 'INVOICE_BUY'
+          ? 'MUA_VAO'
+          : target === 'INVOICE_SELL'
+          ? 'BAN_RA'
+          : undefined;
+      const raw = await readExcelOrCsvFile(file, hint);
       if (target === 'STATEMENT') {
         setStatementFile(raw);
-      } else if (target === 'INVOICE') {
-        setInvoiceFile(raw);
+      } else if (target === 'INVOICE_BUY') {
+        setBuyInvoiceFile(raw);
+      } else if (target === 'INVOICE_SELL') {
+        setSellInvoiceFile(raw);
       } else if (activeCompany) {
         const parsed = parsePartnerListFromRows(raw.rows);
         if (parsed.length === 0) {
@@ -329,35 +352,53 @@ export default function App() {
         sheetNames: ['SaoKe_VCB'],
         selectedSheet: 'SaoKe_VCB',
         rows: bundle.rawStatementRows,
+        sheetsByName: { SaoKe_VCB: bundle.rawStatementRows },
       };
-      const rawInv: RawSheetData = {
-        fileName: 'Mau_HoaDon_Thang11.xlsx',
-        sheetNames: ['BangKe_HoaDon'],
-        selectedSheet: 'BangKe_HoaDon',
-        rows: bundle.rawInvoiceRows,
+      const rawBuyInv: RawSheetData = {
+        fileName: 'Mau_BangKe_HD_MuaVao_Thang11.xlsx',
+        sheetNames: ['HD_MuaVao'],
+        selectedSheet: 'HD_MuaVao',
+        rows: bundle.rawBuyInvoiceRows,
+        sheetsByName: { HD_MuaVao: bundle.rawBuyInvoiceRows },
+      };
+      const rawSellInv: RawSheetData = {
+        fileName: 'Mau_BangKe_HD_BanRa_Thang11.xlsx',
+        sheetNames: ['HD_BanRa'],
+        selectedSheet: 'HD_BanRa',
+        rows: bundle.rawSellInvoiceRows,
+        sheetsByName: { HD_BanRa: bundle.rawSellInvoiceRows },
       };
       setStatementFile(rawStmt);
-      setInvoiceFile(rawInv);
+      setBuyInvoiceFile(rawBuyInv);
+      setSellInvoiceFile(rawSellInv);
       setNewSessionPartners([]);
       setOpeningBalanceInput(String(bundle.openingBalance));
       setClosingBalanceInput(String(bundle.expectedClosingBalance));
 
       if (runDirectlyToTable) {
         const detStmt = detectBankStatementStructure(rawStmt.rows);
-        const detInv = detectInvoiceColumns(rawInv.rows);
+        const detBuy = detectInvoiceColumns(rawBuyInv.rows, 'MUA_VAO');
+        const detSell = detectInvoiceColumns(rawSellInv.rows, 'BAN_RA');
+
         const parsedStmt = extractStatementRows(
           rawStmt.rows,
           detStmt.headerRowIndex,
           detStmt.columnMap
         );
-        const parsedInv = extractInvoicesFromRows(
-          rawInv.rows,
-          detInv.headerRowIndex,
-          detInv.columnMap
-        );
+        const buyRes = extractInvoicesDetailed(rawBuyInv.rows, detBuy, 'MUA_VAO');
+        const sellRes = extractInvoicesDetailed(rawSellInv.rows, detSell, 'BAN_RA');
+        const mergedInvoices = [...buyRes.invoices, ...sellRes.invoices];
+
+        setInvoiceStats({
+          buyCount: buyRes.invoices.length,
+          sellCount: sellRes.invoices.length,
+          excludedCancelledCount:
+            buyRes.excludedCancelledCount + sellRes.excludedCancelledCount,
+        });
+
         const reconciled = runReconciliationEngine({
           statementRows: parsedStmt,
-          invoices: parsedInv,
+          invoices: mergedInvoices,
           partners: pts,
           rules: rls,
           regime: bundle.company.cheDoKeToan,
@@ -377,8 +418,8 @@ export default function App() {
 
   const handleConfirmMappingAndReconcile = async (params: {
     statementConfig: ColumnMappingConfig;
-    invoiceHeaderRowIndex: number;
-    invoiceColumnMap: Partial<Record<InvoiceField, number>>;
+    buyInvoiceConfig: InvoiceMappingConfig | null;
+    sellInvoiceConfig: InvoiceMappingConfig | null;
     saveMappingToAccount: boolean;
   }) => {
     if (!activeCompany || !selectedBankAccount || !statementFile) return;
@@ -405,17 +446,27 @@ export default function App() {
       params.statementConfig.columnMap
     );
 
-    const parsedInv = invoiceFile
-      ? extractInvoicesFromRows(
-          invoiceFile.rows,
-          params.invoiceHeaderRowIndex,
-          params.invoiceColumnMap
-        )
-      : [];
+    const buyRes =
+      buyInvoiceFile && params.buyInvoiceConfig
+        ? extractInvoicesDetailed(buyInvoiceFile.rows, params.buyInvoiceConfig, 'MUA_VAO')
+        : { invoices: [], excludedCancelledCount: 0, excludedSummaryRowsCount: 0 };
+
+    const sellRes =
+      sellInvoiceFile && params.sellInvoiceConfig
+        ? extractInvoicesDetailed(sellInvoiceFile.rows, params.sellInvoiceConfig, 'BAN_RA')
+        : { invoices: [], excludedCancelledCount: 0, excludedSummaryRowsCount: 0 };
+
+    const mergedInvoices = [...buyRes.invoices, ...sellRes.invoices];
+    setInvoiceStats({
+      buyCount: buyRes.invoices.length,
+      sellCount: sellRes.invoices.length,
+      excludedCancelledCount:
+        buyRes.excludedCancelledCount + sellRes.excludedCancelledCount,
+    });
 
     const reconciled = runReconciliationEngine({
       statementRows: parsedStmt,
-      invoices: parsedInv,
+      invoices: mergedInvoices,
       partners,
       rules,
       regime: activeCompany.cheDoKeToan,
@@ -954,7 +1005,8 @@ export default function App() {
             ruleCount={rules.length}
             keywordConfigs={keywordConfigs}
             statementFile={statementFile}
-            invoiceFile={invoiceFile}
+            buyInvoiceFile={buyInvoiceFile}
+            sellInvoiceFile={sellInvoiceFile}
             onSelectBankAccount={(acc) => setSelectedBankAccount(acc)}
             onBankAccountCreated={async (acc) => {
               await loadCompanySubData(activeCompany.id, acc.id);
@@ -964,7 +1016,8 @@ export default function App() {
               setPartners(pts);
             }}
             onStatementFileLoaded={(data) => setStatementFile(data)}
-            onInvoiceFileLoaded={(data) => setInvoiceFile(data)}
+            onBuyInvoiceFileLoaded={(data) => setBuyInvoiceFile(data)}
+            onSellInvoiceFileLoaded={(data) => setSellInvoiceFile(data)}
             onKeywordConfigsChange={handleKeywordConfigsChange}
             onProceedToMapping={() => setStage('MAP_COLUMNS')}
             onLoadSampleSession={() => handleCreateSampleCompanyAndRun(false)}
@@ -974,7 +1027,8 @@ export default function App() {
           <ColumnMapper
             bankAccount={selectedBankAccount}
             statementFile={statementFile}
-            invoiceFile={invoiceFile}
+            buyInvoiceFile={buyInvoiceFile}
+            sellInvoiceFile={sellInvoiceFile}
             onBack={() => setStage('UPLOAD')}
             onConfirmAndReconcile={handleConfirmMappingAndReconcile}
           />
@@ -985,6 +1039,7 @@ export default function App() {
             rows={reconciledRows}
             partners={partners}
             ruleCount={rules.length}
+            invoiceStats={invoiceStats}
             newSessionPartners={newSessionPartners}
             validation={validation}
             openingBalanceInput={openingBalanceInput}

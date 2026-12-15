@@ -17,6 +17,7 @@ import type {
   BankAccount,
   Company,
   FilterTab,
+  InvoiceSessionStats,
   Partner,
   PartnerType,
   ReconciledRow,
@@ -40,6 +41,7 @@ interface ReconciliationTableProps {
   rows: ReconciledRow[];
   partners: Partner[];
   ruleCount: number;
+  invoiceStats: InvoiceSessionStats;
   newSessionPartners: Partner[];
   validation: ValidationSummary;
   openingBalanceInput: string;
@@ -84,6 +86,7 @@ export function ReconciliationTable({
   rows,
   partners,
   ruleCount,
+  invoiceStats,
   newSessionPartners,
   validation,
   openingBalanceInput,
@@ -360,13 +363,35 @@ export function ReconciliationTable({
             <h1 className="text-base font-bold text-slate-900">
               Bảng Đối Chiếu Sao Kê — {company.tenVietTat} ({company.cheDoKeToan})
             </h1>
-            <p className="text-xs text-slate-500">
-              TK <span className="font-mono font-medium text-slate-800">{bankAccount.soTaiKhoan}</span>
-              {' · '}
-              {bankAccount.tenNganHang}
+            <p className="text-xs text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <span>
+                TK <span className="font-mono font-medium text-slate-800">{bankAccount.soTaiKhoan}</span>
+                {' · '}
+                {bankAccount.tenNganHang}
+              </span>
+              <span className="text-slate-300">·</span>
+              <span className="font-medium text-slate-700">
+                HĐ Mua vào:{' '}
+                <span className="font-mono font-semibold tabular-nums text-rose-700">
+                  {invoiceStats.buyCount}
+                </span>
+                {' | '}
+                HĐ Bán ra:{' '}
+                <span className="font-mono font-semibold tabular-nums text-emerald-700">
+                  {invoiceStats.sellCount}
+                </span>
+              </span>
+              {invoiceStats.excludedCancelledCount > 0 && (
+                <>
+                  <span className="text-slate-300">·</span>
+                  <span className="text-amber-700">
+                    Đã lọc {invoiceStats.excludedCancelledCount} HĐ hủy/thay thế
+                  </span>
+                </>
+              )}
               {newSessionPartners.length > 0 && (
                 <>
-                  {' · '}
+                  <span className="text-slate-300">·</span>
                   <span className="text-blue-700 font-medium">
                     +{newSessionPartners.length} đối tượng tạo mới trong phiên
                   </span>

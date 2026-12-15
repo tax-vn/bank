@@ -843,11 +843,17 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
       continue;
     }
 
-    const targetDirection = isCredit ? 'BAN_RA' : 'MUA_VAO';
+    const targetDirection =
+      isCredit && !isDebit ? 'BAN_RA' : isDebit && !isCredit ? 'MUA_VAO' : null;
     const baseAccounts = suggestDefaultAccounts(regime, isCredit);
 
     // Tầng 2A (Tính năng 2.4): Tách được danh sách nhiều số hóa đơn (VD: CAC HD 1907, 1942, 1943)
-    if (!extracted.isContractNotInvoice && extracted.invoiceNumbers.length >= 2 && amount > 0) {
+    if (
+      targetDirection &&
+      !extracted.isContractNotInvoice &&
+      extracted.invoiceNumbers.length >= 2 &&
+      amount > 0
+    ) {
       const extractedSet = new Set(extracted.invoiceNumbers);
       const matchingNoInvoices = invoices.filter(
         (inv) =>
@@ -918,7 +924,7 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
     // Tầng 2B: Khớp 1-1 chính xác (ưu tiên trùng SoHD_ChuanHoa + counterpartyHint khi trùng số HĐ nhỏ)
     let matchedInv: InvoiceRecord | null = null;
 
-    if (!extracted.isContractNotInvoice && amount > 0) {
+    if (targetDirection && !extracted.isContractNotInvoice && amount > 0) {
       const exactAmountCandidates = invoices.filter(
         (inv) =>
           !usedInvoiceIds.has(inv.id) &&
@@ -1045,10 +1051,13 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
   for (const row of results) {
     if (row.matchTier !== 'UNMATCHED' || row.isContractNotInvoice) continue;
     const isCredit = row.credit > 0;
+    const isDebit = row.debit > 0;
     const amount = isCredit ? row.credit : row.debit;
     if (amount <= 0) continue;
 
-    const targetDirection = isCredit ? 'BAN_RA' : 'MUA_VAO';
+    const targetDirection =
+      isCredit && !isDebit ? 'BAN_RA' : isDebit && !isCredit ? 'MUA_VAO' : null;
+    if (!targetDirection) continue;
 
     let candidateMst = row.mstDoiTuong.trim();
     if (!candidateMst) {
@@ -1121,10 +1130,13 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
   for (const row of results) {
     if (row.matchTier !== 'UNMATCHED' || row.isContractNotInvoice) continue;
     const isCredit = row.credit > 0;
+    const isDebit = row.debit > 0;
     const amount = isCredit ? row.credit : row.debit;
     if (amount <= 0) continue;
 
-    const direction: 'BAN_RA' | 'MUA_VAO' = isCredit ? 'BAN_RA' : 'MUA_VAO';
+    const direction: 'BAN_RA' | 'MUA_VAO' | null =
+      isCredit && !isDebit ? 'BAN_RA' : isDebit && !isCredit ? 'MUA_VAO' : null;
+    if (!direction) continue;
     const mstKey = row.mstDoiTuong.trim();
     const codeKey = row.maDoiTuong.trim().toUpperCase();
     const hintKey = (row.counterpartyHint || '').trim().toUpperCase();
@@ -1228,7 +1240,9 @@ export function confirmBatchMatchOnRow(
     if (row.id !== rowId || !row.suggestedBatchInvoices || row.suggestedBatchInvoices.length === 0) {
       return row;
     }
-    const confirmed = row.suggestedBatchInvoices;
+    const expectedDir = row.credit > 0 ? 'BAN_RA' : 'MUA_VAO';
+    const confirmed = row.suggestedBatchInvoices.filter((inv) => inv.loai === expectedDir);
+    if (confirmed.length === 0) return row;
     const mst = confirmed[0].mst;
     let maDoiTuong = row.maDoiTuong;
     let tenDoiTuong = row.tenDoiTuong;
