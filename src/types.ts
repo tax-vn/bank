@@ -246,11 +246,18 @@ export interface MisaExportConfig {
   soBatDauBaoCo: number;
   tienToBaoNo: string;
   soBatDauBaoNo: number;
+  splitCashVouchers?: boolean;
+  tienToPhieuThu?: string;
+  soBatDauPhieuThu?: number;
+  tienToPhieuChi?: string;
+  soBatDauPhieuChi?: number;
   phuongThucThanhToan: string;
   kyDoiChieu: string;
   exportMode: 'COMBINED' | 'SEPARATE';
   smartProLoaiCtBaoCo?: string;
   smartProLoaiCtBaoNo?: string;
+  smartProLoaiCtPhieuThu?: string;
+  smartProLoaiCtPhieuChi?: string;
   misaSmeSoSach?: 'Sổ tài chính' | 'Sổ quản trị';
 }
 
