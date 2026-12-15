@@ -34,6 +34,7 @@ import {
   requiresPartnerCode,
 } from '../utils/reconciliationEngine';
 import { ValidationBar } from './ValidationBar';
+import { PartnerSearchCombobox } from './PartnerSearchCombobox';
 
 interface ReconciliationTableProps {
   company: Company;
@@ -115,6 +116,7 @@ export function ReconciliationTable({
   } | null>(null);
 
   // Inline Partner Picker / Quick Create Modal state
+  const [openComboboxRowId, setOpenComboboxRowId] = useState<string | null>(null);
   const [editingPartnerRow, setEditingPartnerRow] = useState<ReconciledRow | null>(null);
   const [pickerTab, setPickerTab] = useState<'SELECT' | 'CREATE'>('SELECT');
   const [pickerSearch, setPickerSearch] = useState('');
@@ -269,7 +271,32 @@ export function ReconciliationTable({
     setTimeout(() => setToast(''), 5000);
   };
 
+  const handleComboboxSelectPartner = async (
+    row: ReconciledRow,
+    chosen: Partner,
+    saveAsRule: boolean
+  ) => {
+    const hasStk = row.counterpartyAccount.trim().length >= 6;
+    const derivedRuleType: RuleMatchType = hasStk ? 'COUNTERPARTY_STK' : 'KEYWORD';
+    const derivedPattern = hasStk
+      ? row.counterpartyAccount.trim()
+      : (
+          row.counterpartyHint ||
+          normalizeCompanyName(chosen.tenDoiTuong || row.counterpartyName || row.description)
+        ).slice(0, 40);
+
+    await onAssignPartnerToRow({
+      rowId: row.id,
+      partner: chosen,
+      saveAsRule: saveAsRule && derivedPattern.trim().length > 0,
+      ruleMatchType: derivedRuleType,
+      rulePattern: derivedPattern,
+    });
+    checkAndOfferPropagation(row, chosen);
+  };
+
   const openPartnerModal = (row: ReconciledRow, initialMode: 'SELECT' | 'CREATE' = 'SELECT') => {
+    setOpenComboboxRowId(null);
     setEditingPartnerRow(row);
     setPickerTab(initialMode);
     setPickerSearch(row.counterpartyHint || '');
@@ -586,7 +613,7 @@ export function ReconciliationTable({
                 <th className="py-2.5 px-2.5 font-semibold min-w-[190px]">
                   Đối chiếu Hóa đơn
                 </th>
-                <th className="py-2.5 px-2.5 font-semibold min-w-[230px]">
+                <th className="py-2.5 px-2.5 font-semibold min-w-[280px] max-w-[360px]">
                   Mã &amp; Tên Đối tượng
                 </th>
                 <th className="py-2.5 px-2.5 font-semibold w-20 text-center">TK Nợ</th>
@@ -744,150 +771,206 @@ export function ReconciliationTable({
                         )}
                       </td>
 
-                      {/* Partner Mapping Cell */}
-                      <td className="py-2 px-2.5">
-                        {row.maDoiTuong ? (
-                          <div className="space-y-0.5">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <button
-                                type="button"
-                                onClick={() => openPartnerModal(row, 'SELECT')}
-                                className="font-mono font-semibold text-slate-900 hover:text-blue-700 hover:underline"
-                                title="Bấm để đổi mã đối tượng"
-                              >
-                                {row.maDoiTuong}
-                              </button>
-                              <span className="text-slate-300">·</span>
-                              {row.partnerSource === 'MST_INVOICE' && (
-                                <span className="text-[11px] font-medium text-emerald-700">
-                                  Cao (MST HĐ)
-                                </span>
-                              )}
-                              {row.partnerSource === 'RULE_COMPANY' && (
-                                <span className="text-[11px] font-medium text-blue-700">
-                                  Cao (Quy tắc)
-                                </span>
-                              )}
-                              {row.partnerSource === 'HINT_NAME_AUTO' && (
-                                <span className="text-[11px] font-medium text-sky-700">
-                                  Khớp tên
-                                </span>
-                              )}
-                              {row.partnerSource === 'FUZZY_NAME' && (
-                                <span className="text-[11px] font-medium text-amber-700">
-                                  Cần duyệt ({row.partnerConfidence}%)
-                                </span>
-                              )}
-                              {row.partnerSource === 'MANUAL' && (
-                                <span className="text-[11px] text-slate-500">Chọn tay</span>
-                              )}
-                            </div>
+                      {/* Partner Mapping Cell — Full wrapping name + Searchable Combobox */}
+                      <td className="py-2 px-2.5 min-w-[280px] max-w-[360px]">
+                        {(() => {
+                          const statementKeyword = (
+                            row.counterpartyHint ||
+                            row.counterpartyName ||
+                            ''
+                          ).trim();
+                          const showStatementHint =
+                            Boolean(statementKeyword) &&
+                            (row.needsPartnerReview ||
+                              row.partnerSource === 'FUZZY_NAME' ||
+                              row.partnerSource === 'HINT_NAME_AUTO');
 
-                            <div className="text-[11px] text-slate-600 truncate max-w-[220px]">
-                              {row.tenDoiTuong}
-                            </div>
+                          if (row.maDoiTuong) {
+                            const matchedCatalogPartner = partnerByCode.get(
+                              row.maDoiTuong.trim().toUpperCase()
+                            );
+                            const displayMst =
+                              row.mstDoiTuong || matchedCatalogPartner?.mst || '';
+                            const displayName =
+                              row.tenDoiTuong || matchedCatalogPartner?.tenDoiTuong || '';
 
-                            {/* Feature 3: Candidate dropdown when short name or >= 2 similar partners */}
-                            {row.needsPartnerReview &&
-                              row.partnerCandidates &&
-                              row.partnerCandidates.length > 1 && (
-                                <select
-                                  value={row.maDoiTuong}
-                                  onChange={(e) => {
-                                    const chosen = row.partnerCandidates?.find(
-                                      (c) => c.maDoiTuong === e.target.value
-                                    );
-                                    if (!chosen) return;
-                                    onUpdateRow(row.id, {
-                                      maDoiTuong: chosen.maDoiTuong,
-                                      tenDoiTuong: chosen.tenDoiTuong,
-                                      mstDoiTuong: chosen.mst || row.mstDoiTuong,
-                                      diaChiDoiTuong: chosen.diaChi,
-                                      partnerSource: 'MANUAL',
-                                      needsPartnerReview: false,
-                                    });
-                                    checkAndOfferPropagation(row, chosen);
-                                  }}
-                                  className="mt-1 w-full max-w-[225px] h-6 px-1.5 text-[11px] border border-amber-300 bg-amber-50/70 text-slate-800 rounded focus:outline-none focus:border-blue-600"
-                                >
-                                  {row.partnerCandidates.map((cand) => (
-                                    <option key={cand.id} value={cand.maDoiTuong}>
-                                      {cand.maDoiTuong} — {cand.tenDoiTuong}
-                                    </option>
-                                  ))}
-                                </select>
-                              )}
+                            return (
+                              <div className="space-y-1.5">
+                                {/* Confidence / Status Header */}
+                                <div className="flex items-center justify-between gap-1.5 flex-wrap px-0.5">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    {row.partnerSource === 'MST_INVOICE' && (
+                                      <span className="text-[11px] font-semibold text-emerald-700">
+                                        Cao (MST HĐ)
+                                      </span>
+                                    )}
+                                    {row.partnerSource === 'RULE_COMPANY' && (
+                                      <span className="text-[11px] font-semibold text-blue-700">
+                                        Cao (Quy tắc)
+                                      </span>
+                                    )}
+                                    {row.partnerSource === 'HINT_NAME_AUTO' && (
+                                      <span className="text-[11px] font-semibold text-sky-700">
+                                        Khớp tên
+                                      </span>
+                                    )}
+                                    {row.partnerSource === 'FUZZY_NAME' && (
+                                      <span className="text-[11px] font-semibold text-amber-700">
+                                        Cần duyệt ({row.partnerConfidence}%)
+                                      </span>
+                                    )}
+                                    {row.partnerSource === 'MANUAL' && (
+                                      <span className="text-[11px] font-medium text-slate-500">
+                                        Chọn tay
+                                      </span>
+                                    )}
+                                  </div>
+                                  {isMissingPartner && (
+                                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-700">
+                                      <AlertOctagon className="w-3 h-3 shrink-0" />
+                                      Chưa có trong DM
+                                    </span>
+                                  )}
+                                </div>
 
-                            {row.needsPartnerReview && (
-                              <div className="flex items-center gap-1.5 pt-0.5">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    onUpdateRow(row.id, {
-                                      needsPartnerReview: false,
-                                      partnerSource: 'MANUAL',
-                                    });
-                                    const approvedPartner = partnerByCode.get(
-                                      row.maDoiTuong.trim().toUpperCase()
-                                    );
-                                    if (approvedPartner) {
-                                      checkAndOfferPropagation(row, approvedPartner);
-                                    }
-                                  }}
-                                  className="h-6 px-2 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded"
-                                >
-                                  Duyệt mã
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => openPartnerModal(row, 'SELECT')}
-                                  className="h-6 px-2 text-[11px] font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded"
-                                >
-                                  Đổi mã
-                                </button>
+                                {/* Searchable Combobox displaying full Code + MST + 100% unwrapped Name */}
+                                <PartnerSearchCombobox
+                                  partners={partners}
+                                  candidates={row.partnerCandidates}
+                                  selectedCode={row.maDoiTuong}
+                                  selectedName={displayName}
+                                  selectedMst={displayMst}
+                                  variant={
+                                    isMissingPartner
+                                      ? 'error'
+                                      : row.needsPartnerReview
+                                      ? 'review'
+                                      : 'default'
+                                  }
+                                  open={openComboboxRowId === row.id}
+                                  onOpenChange={(nextOpen) =>
+                                    setOpenComboboxRowId(nextOpen ? row.id : null)
+                                  }
+                                  initialSearchHint={statementKeyword}
+                                  onSelectPartner={(chosen, saveAsRule) =>
+                                    void handleComboboxSelectPartner(row, chosen, saveAsRule)
+                                  }
+                                  onCreateNewPartner={() => openPartnerModal(row, 'CREATE')}
+                                />
+
+                                {/* Quick verification line: extracted statement keyword on Review / Name-match rows */}
+                                {showStatementHint && (
+                                  <div className="text-[11px] text-slate-500 whitespace-normal break-words leading-snug px-0.5">
+                                    Từ khóa sao kê:{' '}
+                                    <span className="font-mono text-slate-700">
+                                      &ldquo;{statementKeyword}&rdquo;
+                                    </span>
+                                  </div>
+                                )}
+
+                                {row.needsPartnerReview && (
+                                  <div className="flex items-center gap-1.5 pt-0.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onUpdateRow(row.id, {
+                                          needsPartnerReview: false,
+                                          partnerSource: 'MANUAL',
+                                        });
+                                        const approvedPartner = partnerByCode.get(
+                                          row.maDoiTuong.trim().toUpperCase()
+                                        );
+                                        if (approvedPartner) {
+                                          checkAndOfferPropagation(row, approvedPartner);
+                                        }
+                                      }}
+                                      className="h-6 px-2.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded"
+                                    >
+                                      Duyệt mã
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setOpenComboboxRowId(
+                                          openComboboxRowId === row.id ? null : row.id
+                                        )
+                                      }
+                                      className="h-6 px-2.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded"
+                                    >
+                                      Đổi mã
+                                    </button>
+                                  </div>
+                                )}
                               </div>
-                            )}
+                            );
+                          }
 
-                            {isMissingPartner && (
-                              <div className="flex items-center gap-1 text-[11px] font-semibold text-red-700">
-                                <AlertOctagon className="w-3 h-3 shrink-0" />
-                                Mã chưa có trong danh mục
+                          if (needsCode) {
+                            return (
+                              <div className="space-y-1.5">
+                                <div className="flex items-center justify-between gap-1.5 px-0.5">
+                                  <span className="flex items-center gap-1 text-[11px] font-semibold text-red-700">
+                                    <AlertOctagon className="w-3.5 h-3.5 shrink-0" />
+                                    CHƯA CÓ MÃ
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => openPartnerModal(row, 'CREATE')}
+                                    className="inline-flex items-center gap-1 h-5 px-1.5 text-[10px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded"
+                                  >
+                                    <UserPlus className="w-3 h-3" />
+                                    Tạo mới
+                                  </button>
+                                </div>
+                                <PartnerSearchCombobox
+                                  partners={partners}
+                                  candidates={row.partnerCandidates}
+                                  selectedCode=""
+                                  selectedName=""
+                                  variant="error"
+                                  placeholder="Tìm & chọn mã đối tượng..."
+                                  open={openComboboxRowId === row.id}
+                                  onOpenChange={(nextOpen) =>
+                                    setOpenComboboxRowId(nextOpen ? row.id : null)
+                                  }
+                                  initialSearchHint={statementKeyword}
+                                  onSelectPartner={(chosen, saveAsRule) =>
+                                    void handleComboboxSelectPartner(row, chosen, saveAsRule)
+                                  }
+                                  onCreateNewPartner={() => openPartnerModal(row, 'CREATE')}
+                                />
+                                {statementKeyword && (
+                                  <div className="text-[11px] text-slate-500 whitespace-normal break-words leading-snug px-0.5">
+                                    Từ khóa sao kê:{' '}
+                                    <span className="font-mono text-slate-700">
+                                      &ldquo;{statementKeyword}&rdquo;
+                                    </span>
+                                  </div>
+                                )}
                               </div>
-                            )}
-                          </div>
-                        ) : needsCode ? (
-                          <div className="space-y-1">
-                            <div className="flex items-center gap-1 text-[11px] font-semibold text-red-700">
-                              <AlertOctagon className="w-3.5 h-3.5 shrink-0" />
-                              CHƯA CÓ MÃ
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => openPartnerModal(row, 'SELECT')}
-                                className="h-6 px-2 text-[11px] font-medium text-blue-700 bg-white border border-blue-200 hover:bg-blue-50 rounded"
-                              >
-                                Chọn mã
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => openPartnerModal(row, 'CREATE')}
-                                className="inline-flex items-center gap-1 h-6 px-2 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded"
-                              >
-                                <UserPlus className="w-3 h-3" />
-                                Tạo mới
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => openPartnerModal(row, 'SELECT')}
-                            className="text-[11px] text-slate-400 hover:text-blue-700 hover:underline"
-                          >
-                            + Gán đối tượng (tùy chọn)
-                          </button>
-                        )}
+                            );
+                          }
+
+                          return (
+                            <PartnerSearchCombobox
+                              partners={partners}
+                              candidates={row.partnerCandidates}
+                              selectedCode=""
+                              selectedName=""
+                              variant="empty"
+                              placeholder="+ Gán đối tượng (tùy chọn)"
+                              open={openComboboxRowId === row.id}
+                              onOpenChange={(nextOpen) =>
+                                setOpenComboboxRowId(nextOpen ? row.id : null)
+                              }
+                              initialSearchHint={statementKeyword}
+                              onSelectPartner={(chosen, saveAsRule) =>
+                                void handleComboboxSelectPartner(row, chosen, saveAsRule)
+                              }
+                              onCreateNewPartner={() => openPartnerModal(row, 'CREATE')}
+                            />
+                          );
+                        })()}
                       </td>
 
                       {/* Inline TK Nợ */}
@@ -1054,7 +1137,10 @@ export function ReconciliationTable({
                             <span className="text-slate-300">·</span>
                             <span className="text-slate-500">{p.loai}</span>
                           </div>
-                          <div className="text-xs text-slate-800 mt-0.5 truncate">
+                          <div
+                            className="text-xs text-slate-800 mt-0.5 whitespace-normal break-words leading-snug"
+                            title={p.tenDoiTuong}
+                          >
                             {p.tenDoiTuong}
                           </div>
                         </button>
