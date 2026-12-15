@@ -44,22 +44,22 @@ export function CompanySwitcher({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-2.5 h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-sm text-slate-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 whitespace-nowrap shrink-0"
+        className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs text-slate-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 whitespace-nowrap shrink-0"
         title="Chuyển công ty đang làm việc"
       >
-        <Building2 className="w-4 h-4 text-blue-700 shrink-0" />
+        <Building2 className="w-3.5 h-3.5 text-blue-700 shrink-0" />
         {activeCompany ? (
-          <span className="flex items-center gap-1.5 max-w-[260px] truncate">
-            <span className="font-semibold text-slate-900">{activeCompany.tenVietTat}</span>
-            <span className="text-slate-400">—</span>
-            <span className="font-mono text-xs text-slate-600 tabular-nums">
+          <span className="flex items-center gap-1 max-w-[155px] xl:max-w-[200px] truncate">
+            <span className="font-semibold text-slate-900 truncate">{activeCompany.tenVietTat}</span>
+            <span className="hidden xl:inline text-slate-400">—</span>
+            <span className="hidden xl:inline font-mono text-[11px] text-slate-600 tabular-nums">
               {activeCompany.mst}
             </span>
           </span>
         ) : (
-          <span className="text-slate-500">Chọn công ty làm việc</span>
+          <span className="text-slate-500">Chọn công ty</span>
         )}
-        <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+        <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
       </button>
 
       {open && (

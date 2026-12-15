@@ -698,15 +698,15 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col app-canvas text-slate-900">
-      {/* Top Navigation Header */}
-      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-3 lg:px-5 min-h-14 py-1.5 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-3 min-w-0">
+      {/* Top Navigation Header — Strictly single horizontal row */}
+      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-3 lg:px-4 h-14 flex flex-nowrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0 shrink">
           <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
             {appearance.logoStyle === 'LOGO_ONLY' && appearance.customLogoDataUrl ? (
               <img
                 src={appearance.customLogoDataUrl}
                 alt={appearance.brandName || DEFAULT_APPEARANCE.brandName}
-                className="h-8 max-w-[150px] object-contain"
+                className="h-7 max-w-[130px] object-contain"
               />
             ) : (
               <>
@@ -717,16 +717,16 @@ export default function App() {
                     defaultBrandIcon
                   }
                   alt={appearance.brandName || DEFAULT_APPEARANCE.brandName}
-                  className="w-8 h-8 rounded-lg object-cover border border-slate-200 shrink-0"
+                  className="w-7 h-7 rounded-lg object-cover border border-slate-200 shrink-0"
                 />
-                <span className="text-sm font-bold tracking-tight text-slate-900">
+                <span className="hidden sm:inline text-sm font-bold tracking-tight text-slate-900">
                   {appearance.brandName || DEFAULT_APPEARANCE.brandName}
                 </span>
               </>
             )}
           </div>
 
-          <span className="hidden sm:inline text-slate-300">/</span>
+          <span className="hidden xl:inline text-slate-300 shrink-0">/</span>
 
           <CompanySwitcher
             companies={companies}
@@ -745,34 +745,37 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setFirebaseDataOpen(true)}
-                className="hidden md:flex items-center gap-1.5 h-7 px-2.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md whitespace-nowrap shrink-0 transition-colors"
+                className="hidden lg:flex items-center gap-1.5 h-8 px-2 text-[11px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap shrink-0 transition-colors"
                 title={`Đang kết nối Firebase Cloud Firestore (${user?.email || ''}). Bấm để xem thống kê & dữ liệu Firebase`}
               >
-                <Cloud className="w-3.5 h-3.5 text-emerald-700" />
-                <span>Online: {workspaceName}</span>
+                <Cloud className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                <span className="hidden 2xl:inline max-w-[135px] truncate">
+                  Online: {workspaceName}
+                </span>
+                <span className="2xl:hidden">Online</span>
               </button>
               <button
                 type="button"
                 onClick={() => setFirebaseDataOpen(true)}
-                className="flex items-center gap-1.5 h-7 px-2.5 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-md whitespace-nowrap shrink-0 transition-colors"
+                className="flex items-center gap-1 h-8 px-2 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg whitespace-nowrap shrink-0 transition-colors"
                 title="Xem thống kê dung lượng, phân bổ công ty và tra cứu/dọn dẹp dữ liệu trên Firebase"
               >
-                <BarChart3 className="w-3.5 h-3.5 text-teal-700" />
-                <span>Dữ liệu Firebase</span>
+                <BarChart3 className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                <span className="hidden md:inline">Dữ liệu Firebase</span>
               </button>
             </div>
           ) : (
             <div
-              className="hidden md:flex items-center gap-1.5 h-7 px-2.5 text-[11px] font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded-md whitespace-nowrap shrink-0"
+              className="hidden lg:flex items-center gap-1.5 h-8 px-2 text-[11px] font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded-lg whitespace-nowrap shrink-0"
               title="Dữ liệu đang lưu trực tiếp trên trình duyệt máy này (IndexedDB)"
             >
-              <Laptop className="w-3.5 h-3.5 text-slate-600" />
-              <span>Lưu tại máy (Cục bộ)</span>
+              <Laptop className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+              <span>Lưu tại máy</span>
             </div>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+        <div className="flex items-center gap-1 flex-nowrap shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -780,10 +783,10 @@ export default function App() {
               setManagerStartCreate(true);
               setManagerOpen(true);
             }}
-            className="hidden 2xl:flex items-center gap-1 h-8 px-2.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="hidden min-[1760px]:flex items-center gap-1 h-8 px-2 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
-            Thêm công ty
+            Thêm CT
           </button>
 
           <button
@@ -793,20 +796,21 @@ export default function App() {
               setManagerStartCreate(false);
               setManagerOpen(true);
             }}
-            className="flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="flex items-center gap-1.5 h-8 px-2 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            title="Quản trị công ty, tài khoản ngân hàng & đối tượng"
           >
-            <Settings className="w-3.5 h-3.5 text-slate-500" />
+            <Settings className="w-3.5 h-3.5 text-slate-500 shrink-0" />
             <span className="hidden sm:inline">Quản trị CT</span>
           </button>
 
           <button
             type="button"
             onClick={() => setBackupOpen(true)}
-            className="flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="flex items-center gap-1.5 h-8 px-2 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
             title="Xuất / Khôi phục file .json (cầu nối chuyển dữ liệu giữa Lưu tại máy và Kho Online)"
           >
-            <HardDrive className="w-3.5 h-3.5 text-slate-500" />
-            <span className="hidden xl:inline">Sao lưu .json</span>
+            <HardDrive className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            <span className="hidden xl:inline">Sao lưu</span>
           </button>
 
           <button
@@ -815,10 +819,10 @@ export default function App() {
               setDriveModalMode('BROWSE');
               setDriveModalOpen(true);
             }}
-            className="hidden sm:flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium text-emerald-800 border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="hidden sm:flex items-center gap-1.5 h-8 px-2 text-xs font-medium text-emerald-800 border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
             title="Mở Google Drive để chọn file sao kê/hóa đơn hoặc sao lưu .json"
           >
-            <FolderOpen className="w-3.5 h-3.5 text-emerald-700" />
+            <FolderOpen className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
             <span className="hidden xl:inline">Drive</span>
           </button>
 
@@ -829,44 +833,46 @@ export default function App() {
                 type="button"
                 disabled={syncingCloud}
                 onClick={() => void handleManualCloudRefresh()}
-                className="flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium text-blue-800 border border-blue-200 bg-blue-50 hover:bg-blue-100 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                title="Tải dữ liệu mới nhất từ Firebase Firestore"
+                className="flex items-center gap-1.5 h-8 px-2 text-xs font-medium text-blue-800 border border-blue-200 bg-blue-50 hover:bg-blue-100 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                title="Đồng bộ dữ liệu mới nhất từ Firebase Firestore"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncingCloud ? 'animate-spin' : ''}`} />
-                <span className="hidden lg:inline">Đồng bộ mới nhất</span>
+                <RefreshCw
+                  className={`w-3.5 h-3.5 shrink-0 ${syncingCloud ? 'animate-spin' : ''}`}
+                />
+                <span className="hidden lg:inline">Đồng bộ</span>
               </button>
 
               {isAdmin && (
                 <button
                   type="button"
                   onClick={() => setAllowedUsersOpen(true)}
-                  className="flex items-center gap-1.5 h-8 px-2.5 text-xs font-semibold text-indigo-800 border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  className="flex items-center gap-1.5 h-8 px-2 text-xs font-semibold text-indigo-800 border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
                   title="Quản lý danh sách Gmail được cấp quyền truy cập Kho Online"
                 >
-                  <Shield className="w-3.5 h-3.5 text-indigo-700" />
-                  <span className="hidden lg:inline">Quản lý Gmail</span>
+                  <Shield className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+                  <span className="hidden lg:inline">QL Gmail</span>
                 </button>
               )}
 
               <button
                 type="button"
                 onClick={() => void signOutToLocal()}
-                className="flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium text-slate-700 border border-slate-300 bg-white hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                className="flex items-center gap-1.5 h-8 px-2 text-xs font-medium text-slate-700 border border-slate-300 bg-white hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
                 title={`Đang đăng nhập: ${user?.email || ''}. Bấm để đăng xuất và quay về Lưu tại máy`}
               >
                 {user?.photoURL ? (
                   <img
                     src={user.photoURL}
                     alt={user.displayName || 'Gmail'}
-                    className="w-4 h-4 rounded-full object-cover"
+                    className="w-4 h-4 rounded-full object-cover shrink-0"
                   />
                 ) : (
-                  <LogOut className="w-3.5 h-3.5 text-slate-600" />
+                  <LogOut className="w-3.5 h-3.5 text-slate-600 shrink-0" />
                 )}
-                <span className="hidden md:inline max-w-[130px] truncate text-[11px] text-slate-600">
+                <span className="hidden min-[1680px]:inline max-w-[115px] truncate text-[11px] text-slate-600">
                   {user?.email}
                 </span>
-                <span className="text-slate-300 hidden md:inline">·</span>
+                <span className="hidden min-[1680px]:inline text-slate-300">·</span>
                 <span className="font-semibold text-slate-800">Về lưu tại máy</span>
               </button>
             </>
@@ -875,32 +881,32 @@ export default function App() {
               type="button"
               onClick={() => void signInOnline()}
               disabled={isSigningIn}
-              className="flex items-center gap-1.5 h-8 px-3 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              className="flex items-center gap-1.5 h-8 px-2.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
               title="Đăng nhập bằng Gmail đã được cấp quyền để dùng Kho Online chung (Project Bank)"
             >
-              <Cloud className="w-3.5 h-3.5" />
-              <span>{isSigningIn ? 'Đang đăng nhập...' : 'Đăng nhập Online (Gmail)'}</span>
+              <Cloud className="w-3.5 h-3.5 shrink-0" />
+              <span>{isSigningIn ? 'Đang đăng nhập...' : 'Đăng nhập Online'}</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={() => setAppearanceOpen(true)}
-            className="flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="flex items-center justify-center gap-1 h-8 px-2 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
             title="Tùy chỉnh màu nền, phông chữ, cỡ chữ và logo thương hiệu riêng"
           >
-            <Palette className="w-3.5 h-3.5 text-slate-500" />
-            <span className="hidden 2xl:inline">Giao diện</span>
+            <Palette className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            <span className="hidden min-[1840px]:inline">Giao diện</span>
           </button>
 
           <button
             type="button"
             onClick={() => setGuideOpen(true)}
-            className="flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="flex items-center justify-center gap-1 h-8 px-2 text-xs font-medium text-slate-700 border border-slate-200 bg-white hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
             title="Xem & tải tài liệu hướng dẫn sử dụng"
           >
-            <BookOpen className="w-3.5 h-3.5 text-slate-500" />
-            <span className="hidden 2xl:inline">Hướng dẫn</span>
+            <BookOpen className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            <span className="hidden min-[1840px]:inline">Hướng dẫn</span>
           </button>
         </div>
       </header>
