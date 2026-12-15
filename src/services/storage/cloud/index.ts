@@ -23,3 +23,5 @@ export {
   cloudLogRepo,
   cloudBackupService,
 };
+export * from './firebaseStatsService';
+

@@ -12,7 +12,7 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import type { AllowedUser, StorageMode } from '../types';
 import type { IStorageRepositories } from '../services/storage/interfaces';
 import { localRepositories } from '../services/storage/local';
-import { cloudRepositories } from '../services/storage/cloud';
+import { cloudRepositories, clearFirebaseStatsSessionCache } from '../services/storage/cloud';
 import { clearCloudLookupCaches } from '../services/storage/cloud/batchUtils';
 import {
   auth,
@@ -82,6 +82,7 @@ export function StorageProvider({ children }: { children: ReactNode }) {
         setAllowedUser(null);
         setStorageMode('LOCAL');
         clearCloudLookupCaches();
+        clearFirebaseStatsSessionCache();
         return;
       }
 
@@ -155,6 +156,7 @@ export function StorageProvider({ children }: { children: ReactNode }) {
       }
 
       clearCloudLookupCaches();
+      clearFirebaseStatsSessionCache();
       setUser(signedInUser);
       setAllowedUser(authResult.allowedUser);
       setStorageMode('CLOUD');
@@ -194,6 +196,7 @@ export function StorageProvider({ children }: { children: ReactNode }) {
       console.error('Sign out error:', err);
     }
     clearCloudLookupCaches();
+    clearFirebaseStatsSessionCache();
     setUser(null);
     setAllowedUser(null);
     setDriveToken(null);

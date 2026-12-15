@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  BarChart3,
   BookOpen,
   Building2,
   Cloud,
@@ -67,7 +68,9 @@ import {
   type DriveSpreadsheetTarget,
 } from './components/GoogleDriveModal';
 import { AllowedUsersModal } from './components/AllowedUsersModal';
+import { FirebaseDataModal } from './components/FirebaseDataModal';
 import { OnlineStatusDialogs } from './components/OnlineStatusDialogs';
+import { clearFirebaseStatsSessionCache } from './services/storage/cloud';
 import {
   applyAppearanceToDocument,
   DEFAULT_APPEARANCE,
@@ -137,6 +140,7 @@ export default function App() {
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [allowedUsersOpen, setAllowedUsersOpen] = useState(false);
+  const [firebaseDataOpen, setFirebaseDataOpen] = useState(false);
   const [driveModalOpen, setDriveModalOpen] = useState(false);
   const [driveModalMode, setDriveModalMode] = useState<DriveModalMode>('BROWSE');
 
@@ -254,6 +258,8 @@ export default function App() {
     setPartners([]);
     setRules([]);
     setAllowedUsersOpen(false);
+    setFirebaseDataOpen(false);
+    clearFirebaseStatsSessionCache();
     void refreshAllFromDb(undefined, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storageMode]);
@@ -735,12 +741,25 @@ export default function App() {
 
           {/* Active Storage Mode Indicator */}
           {isCloud ? (
-            <div
-              className="hidden md:flex items-center gap-1.5 h-7 px-2.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md whitespace-nowrap shrink-0"
-              title={`Đang kết nối Firebase Cloud Firestore (${user?.email || ''})`}
-            >
-              <Cloud className="w-3.5 h-3.5 text-emerald-700" />
-              <span>Online: {workspaceName}</span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setFirebaseDataOpen(true)}
+                className="hidden md:flex items-center gap-1.5 h-7 px-2.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md whitespace-nowrap shrink-0 transition-colors"
+                title={`Đang kết nối Firebase Cloud Firestore (${user?.email || ''}). Bấm để xem thống kê & dữ liệu Firebase`}
+              >
+                <Cloud className="w-3.5 h-3.5 text-emerald-700" />
+                <span>Online: {workspaceName}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setFirebaseDataOpen(true)}
+                className="flex items-center gap-1.5 h-7 px-2.5 text-[11px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-md whitespace-nowrap shrink-0 transition-colors"
+                title="Xem thống kê dung lượng, phân bổ công ty và tra cứu/dọn dẹp dữ liệu trên Firebase"
+              >
+                <BarChart3 className="w-3.5 h-3.5 text-teal-700" />
+                <span>Dữ liệu Firebase</span>
+              </button>
             </div>
           ) : (
             <div
@@ -1089,6 +1108,17 @@ export default function App() {
       <AllowedUsersModal
         isOpen={allowedUsersOpen}
         onClose={() => setAllowedUsersOpen(false)}
+      />
+
+      <FirebaseDataModal
+        isOpen={firebaseDataOpen}
+        activeCompany={activeCompany}
+        onClose={() => setFirebaseDataOpen(false)}
+        onCloudDataMutated={async (companyId) => {
+          if (activeCompany?.id === companyId) {
+            await loadCompanySubData(companyId);
+          }
+        }}
       />
 
       <GoogleDriveModal
