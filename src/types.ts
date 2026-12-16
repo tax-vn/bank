@@ -19,6 +19,9 @@ export interface Company {
   tenCongTy: string;
   tenVietTat: string;
   cheDoKeToan: AccountingRegime;
+  createdBy?: string;
+  createdByName?: string;
+  sharedWith?: string[];
   createdAt: string;
   updatedAt: string;
 }

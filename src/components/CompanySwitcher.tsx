@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Building2, Check, ChevronDown, Plus, Search } from 'lucide-react';
 import type { Company } from '../types';
 import { removeDiacritics } from '../utils/normalizeVN';
+import { useStorage } from '../contexts/StorageContext';
+import { normalizeEmail } from '../services/firebase/allowedUsersRepo';
 
 interface CompanySwitcherProps {
   companies: Company[];
@@ -16,6 +18,10 @@ export function CompanySwitcher({
   onSelectCompany,
   onAddCompany,
 }: CompanySwitcherProps) {
+  const { storageMode, isAdmin, allowedUser } = useStorage();
+  const isCloud = storageMode === 'CLOUD';
+  const currentEmail = normalizeEmail(allowedUser?.email || '');
+
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const containerRef = useRef<HTMLDivElement>(null);
@@ -34,10 +40,12 @@ export function CompanySwitcher({
     const q = removeDiacritics(query).toLowerCase().trim();
     if (!q) return companies;
     return companies.filter((c) => {
-      const hay = removeDiacritics(`${c.tenVietTat} ${c.mst} ${c.tenCongTy}`).toLowerCase();
+      const hay = removeDiacritics(
+        `${c.tenVietTat} ${c.mst} ${c.tenCongTy} ${isCloud && isAdmin ? c.createdBy || '' : ''}`
+      ).toLowerCase();
       return hay.includes(q);
     });
-  }, [companies, query]);
+  }, [companies, query, isCloud, isAdmin]);
 
   return (
     <div ref={containerRef} className="relative">
@@ -71,7 +79,11 @@ export function CompanySwitcher({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Tìm nhanh theo MST hoặc tên công ty..."
+                placeholder={
+                  isCloud && isAdmin
+                    ? 'Tìm theo MST, tên công ty hoặc Gmail người tạo...'
+                    : 'Tìm nhanh theo MST hoặc tên công ty...'
+                }
                 autoFocus
                 className="w-full h-8 pl-8 pr-3 text-xs border border-slate-200 rounded-md focus:outline-none focus:border-blue-600 bg-slate-50 focus:bg-white"
               />
@@ -86,6 +98,15 @@ export function CompanySwitcher({
             ) : (
               filtered.map((comp) => {
                 const isActive = activeCompany?.id === comp.id;
+                const sharedCount = (comp.sharedWith || []).filter(
+                  (e) => e && e !== comp.createdBy
+                ).length;
+                const isSharedToMe =
+                  isCloud &&
+                  !isAdmin &&
+                  Boolean(comp.createdBy) &&
+                  comp.createdBy !== currentEmail;
+
                 return (
                   <button
                     key={comp.id}
@@ -100,16 +121,33 @@ export function CompanySwitcher({
                     }`}
                   >
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2 text-xs">
+                      <div className="flex items-center gap-2 text-xs flex-wrap">
                         <span className="font-semibold text-slate-900">{comp.tenVietTat}</span>
                         <span className="text-slate-300">·</span>
                         <span className="font-mono text-slate-600 tabular-nums">{comp.mst}</span>
                         <span className="text-slate-300">·</span>
                         <span className="text-slate-500">{comp.cheDoKeToan}</span>
+                        {isSharedToMe && (
+                          <span className="px-1.5 py-0.5 text-[10px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200 rounded">
+                            Được chia sẻ
+                          </span>
+                        )}
                       </div>
                       <div className="text-xs text-slate-500 truncate mt-0.5">
                         {comp.tenCongTy}
                       </div>
+                      {isCloud && isAdmin && (
+                        <div className="text-[10px] text-slate-500 mt-1 flex items-center gap-1.5 flex-wrap">
+                          <span className="px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded font-mono">
+                            Tạo bởi: {comp.createdBy || 'Chưa gán (Cũ)'}
+                          </span>
+                          {sharedCount > 0 && (
+                            <span className="px-1.5 py-0.5 bg-blue-50 text-blue-700 rounded font-medium">
+                              Chia sẻ: {sharedCount} Gmail
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                     {isActive && <Check className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />}
                   </button>

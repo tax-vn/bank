@@ -90,8 +90,12 @@ import defaultBrandIcon from './assets/images/brand_icon_accounting_179724650581
 
 type WorkspaceStage = 'UPLOAD' | 'MAP_COLUMNS' | 'RECONCILE';
 
-function getActiveCompanyStorageKey(mode: 'LOCAL' | 'CLOUD'): string {
-  return mode === 'CLOUD' ? 'snh_active_company_id_cloud' : 'snh_active_company_id';
+function getActiveCompanyStorageKey(mode: 'LOCAL' | 'CLOUD', userEmail?: string | null): string {
+  if (mode === 'CLOUD') {
+    const clean = (userEmail || '').trim().toLowerCase();
+    return clean ? `snh_active_company_id_cloud_${clean}` : 'snh_active_company_id_cloud';
+  }
+  return 'snh_active_company_id';
 }
 
 export default function App() {
@@ -99,6 +103,7 @@ export default function App() {
     storageMode,
     repos,
     user,
+    allowedUser,
     isAdmin,
     workspaceName,
     isSigningIn,
@@ -210,7 +215,7 @@ export default function App() {
 
   const refreshAllFromDb = useCallback(
     async (selectCompanyId?: string, clearSessionIfCompanyChanged = true) => {
-      const storageKey = getActiveCompanyStorageKey(storageMode);
+      const storageKey = getActiveCompanyStorageKey(storageMode, allowedUser?.email || user?.email);
       try {
         setDbError(null);
         const list = await repos.companyRepo.list();
@@ -255,13 +260,23 @@ export default function App() {
         setLoading(false);
       }
     },
-    [activeCompany?.id, loadCompanySubData, repos, resetSessionState, storageMode, workspaceName]
+    [
+      activeCompany?.id,
+      allowedUser?.email,
+      loadCompanySubData,
+      repos,
+      resetSessionState,
+      storageMode,
+      user?.email,
+      workspaceName,
+    ]
   );
 
-  // Strictly clear session state & reload companies whenever storageMode (LOCAL <-> CLOUD) changes
+  // Strictly clear in-memory companies, session state, & caches whenever storageMode or signed-in user/role changes
   useEffect(() => {
     setLoading(true);
     resetSessionState();
+    setCompanies([]);
     setActiveCompany(null);
     setBankAccounts([]);
     setSelectedBankAccount(null);
@@ -272,7 +287,7 @@ export default function App() {
     clearFirebaseStatsSessionCache();
     void refreshAllFromDb(undefined, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [storageMode]);
+  }, [storageMode, user?.email, allowedUser?.email, allowedUser?.role]);
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -1211,6 +1226,9 @@ export default function App() {
       <AllowedUsersModal
         isOpen={allowedUsersOpen}
         onClose={() => setAllowedUsersOpen(false)}
+        onPermissionsSaved={async () => {
+          await refreshAllFromDb(activeCompany?.id, false);
+        }}
       />
 
       <FirebaseDataModal

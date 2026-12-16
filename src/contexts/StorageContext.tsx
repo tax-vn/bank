@@ -12,7 +12,12 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import type { AllowedUser, StorageMode } from '../types';
 import type { IStorageRepositories } from '../services/storage/interfaces';
 import { localRepositories } from '../services/storage/local';
-import { cloudRepositories, clearFirebaseStatsSessionCache } from '../services/storage/cloud';
+import {
+  cloudRepositories,
+  clearCloudActorIdentity,
+  clearFirebaseStatsSessionCache,
+  setCloudActorIdentity,
+} from '../services/storage/cloud';
 import { clearCloudLookupCaches } from '../services/storage/cloud/batchUtils';
 import {
   auth,
@@ -78,11 +83,12 @@ export function StorageProvider({ children }: { children: ReactNode }) {
       if (manualSignInActiveRef.current) return;
 
       if (!fbUser) {
+        clearCloudActorIdentity();
+        clearCloudLookupCaches();
+        clearFirebaseStatsSessionCache();
         setUser(null);
         setAllowedUser(null);
         setStorageMode('LOCAL');
-        clearCloudLookupCaches();
-        clearFirebaseStatsSessionCache();
         return;
       }
 
@@ -102,11 +108,23 @@ export function StorageProvider({ children }: { children: ReactNode }) {
       void checkAndAuthorizeUser(fbUser)
         .then(async (res) => {
           if (res.authorized && res.allowedUser) {
+            clearCloudLookupCaches();
+            clearFirebaseStatsSessionCache();
+            setCloudActorIdentity({
+              email: res.allowedUser.email,
+              displayName:
+                res.allowedUser.displayName || fbUser.displayName || res.allowedUser.email,
+              role: res.allowedUser.role,
+              isAdmin: res.allowedUser.role === 'admin' && res.allowedUser.active,
+            });
             setUser(fbUser);
             setAllowedUser(res.allowedUser);
             setStorageMode('CLOUD');
           } else {
             await logout();
+            clearCloudActorIdentity();
+            clearCloudLookupCaches();
+            clearFirebaseStatsSessionCache();
             setUser(null);
             setAllowedUser(null);
             setStorageMode('LOCAL');
@@ -119,6 +137,7 @@ export function StorageProvider({ children }: { children: ReactNode }) {
         })
         .catch((err) => {
           console.error('Background cloud session check failed:', err);
+          clearCloudActorIdentity();
           setStorageMode('LOCAL');
         });
     });
@@ -143,6 +162,9 @@ export function StorageProvider({ children }: { children: ReactNode }) {
 
       if (!authResult.authorized || !authResult.allowedUser) {
         await logout();
+        clearCloudActorIdentity();
+        clearCloudLookupCaches();
+        clearFirebaseStatsSessionCache();
         setUser(null);
         setAllowedUser(null);
         setStorageMode('LOCAL');
@@ -157,6 +179,15 @@ export function StorageProvider({ children }: { children: ReactNode }) {
 
       clearCloudLookupCaches();
       clearFirebaseStatsSessionCache();
+      setCloudActorIdentity({
+        email: authResult.allowedUser.email,
+        displayName:
+          authResult.allowedUser.displayName ||
+          signedInUser.displayName ||
+          authResult.allowedUser.email,
+        role: authResult.allowedUser.role,
+        isAdmin: authResult.allowedUser.role === 'admin' && authResult.allowedUser.active,
+      });
       setUser(signedInUser);
       setAllowedUser(authResult.allowedUser);
       setStorageMode('CLOUD');
@@ -195,6 +226,7 @@ export function StorageProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       console.error('Sign out error:', err);
     }
+    clearCloudActorIdentity();
     clearCloudLookupCaches();
     clearFirebaseStatsSessionCache();
     setUser(null);

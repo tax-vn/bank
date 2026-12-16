@@ -916,7 +916,10 @@ export function FirebaseDataModal({
                           Phân bổ dữ liệu theo từng Công ty trên Firebase ({overview.companies.length})
                         </h3>
                         <p className="text-[11px] text-slate-500 mt-0.5">
-                          Bấm <strong>Xem dữ liệu</strong> để kiểm tra &amp; dọn dẹp từng bản ghi ở Tab 2, hoặc xuất file sao lưu JSON riêng từng công ty.
+                          {isAdmin
+                            ? 'Quản trị viên chính: đang hiển thị toàn bộ công ty của tất cả tài khoản. '
+                            : 'Chế độ cô lập: chỉ thống kê các công ty do bạn tạo hoặc được Quản trị viên chia sẻ. '}
+                          Bấm <strong>Xem dữ liệu</strong> để kiểm tra &amp; dọn dẹp ở Tab 2, hoặc xuất file JSON riêng từng công ty.
                         </p>
                       </div>
                     </div>
@@ -929,6 +932,11 @@ export function FirebaseDataModal({
                               Tên viết tắt &amp; Tên công ty
                             </th>
                             <th className="py-2.5 px-3 font-semibold whitespace-nowrap">MST</th>
+                            {isAdmin && (
+                              <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
+                                Người tạo
+                              </th>
+                            )}
                             <th className="py-2.5 px-2.5 font-semibold text-right whitespace-nowrap">
                               Số TK NH
                             </th>
@@ -955,8 +963,13 @@ export function FirebaseDataModal({
                         <tbody className="divide-y divide-slate-100">
                           {overview.companies.length === 0 ? (
                             <tr>
-                              <td colSpan={9} className="py-12 text-center text-slate-500">
-                                Chưa có công ty nào được lưu trên Firebase Cloud Firestore.
+                              <td
+                                colSpan={isAdmin ? 10 : 9}
+                                className="py-12 text-center text-slate-500"
+                              >
+                                {isAdmin
+                                  ? 'Chưa có công ty nào được lưu trên Firebase Cloud Firestore.'
+                                  : 'Bạn chưa tạo công ty nào và chưa được Quản trị viên chia sẻ công ty nào.'}
                               </td>
                             </tr>
                           ) : (
@@ -997,6 +1010,34 @@ export function FirebaseDataModal({
                                   <td className="py-2.5 px-3 font-mono text-slate-700 whitespace-nowrap">
                                     {row.company.mst || '—'}
                                   </td>
+                                  {isAdmin && (
+                                    <td className="py-2.5 px-3 whitespace-nowrap">
+                                      {row.company.createdBy ? (
+                                        <div>
+                                          <div className="font-mono text-[11px] text-slate-700">
+                                            {row.company.createdBy}
+                                          </div>
+                                          {(row.company.sharedWith || []).filter(
+                                            (e) => e && e !== row.company.createdBy
+                                          ).length > 0 && (
+                                            <div className="text-[10px] text-blue-700">
+                                              Chia sẻ:{' '}
+                                              {
+                                                (row.company.sharedWith || []).filter(
+                                                  (e) => e && e !== row.company.createdBy
+                                                ).length
+                                              }{' '}
+                                              Gmail
+                                            </div>
+                                          )}
+                                        </div>
+                                      ) : (
+                                        <span className="px-1.5 py-0.5 text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200 rounded">
+                                          Chưa gán (Cũ)
+                                        </span>
+                                      )}
+                                    </td>
+                                  )}
                                   <td className="py-2.5 px-2.5 text-right tabular-nums font-medium text-slate-800">
                                     {row.bankAccountsCount.toLocaleString('vi-VN')}
                                   </td>
@@ -1121,6 +1162,11 @@ export function FirebaseDataModal({
 
                 {selectedCompanyObj && companyDetails && (
                   <div className="flex flex-wrap items-center gap-2 text-xs">
+                    {isAdmin && (
+                      <span className="px-2.5 py-1 bg-blue-50 text-blue-800 border border-blue-200 rounded-md text-[11px] font-mono">
+                        Tạo bởi: {selectedCompanyObj.createdBy || 'Chưa gán (Cũ)'}
+                      </span>
+                    )}
                     <span className="px-2.5 py-1 bg-slate-100 text-slate-700 rounded-md font-medium">
                       Dung lượng thực đo:{' '}
                       <strong className="text-slate-900 tabular-nums">

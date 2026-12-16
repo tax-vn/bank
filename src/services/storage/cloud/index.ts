@@ -1,5 +1,9 @@
 import type { IStorageRepositories } from '../interfaces';
-import { cloudCompanyRepo } from './companyRepo';
+import {
+  cloudCompanyRepo,
+  updateCompaniesAccessControlBatch,
+  type CompanyAccessControlPatch,
+} from './companyRepo';
 import { cloudBankAccountRepo } from './bankAccountRepo';
 import { cloudPartnerRepo } from './partnerRepo';
 import { cloudRuleRepo } from './ruleRepo';
@@ -22,6 +26,9 @@ export {
   cloudRuleRepo,
   cloudLogRepo,
   cloudBackupService,
+  updateCompaniesAccessControlBatch,
+  type CompanyAccessControlPatch,
 };
+export * from './cloudSession';
 export * from './firebaseStatsService';
 

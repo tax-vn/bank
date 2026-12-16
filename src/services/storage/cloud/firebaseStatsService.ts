@@ -2,9 +2,6 @@ import {
   collection,
   doc,
   getCountFromServer,
-  getDocs,
-  limit,
-  query,
 } from 'firebase/firestore';
 import type {
   BankAccount,
@@ -23,7 +20,7 @@ import {
   ruleCompanyCache,
   type BatchOp,
 } from './batchUtils';
-import { mapCompanyDoc } from './companyRepo';
+import { cloudCompanyRepo } from './companyRepo';
 import { cloudBankAccountRepo } from './bankAccountRepo';
 import { cloudPartnerRepo } from './partnerRepo';
 import { cloudRuleRepo } from './ruleRepo';
@@ -199,7 +196,9 @@ export function recalculateOverviewTotals(
 }
 
 /**
- * Tab 1 Overview loader — Quota-optimized:
+ * Tab 1 Overview loader — Quota-optimized & Role-isolated:
+ * - Admin: loads all companies on Firestore.
+ * - Member: strictly loads only companies created by or shared with this Gmail.
  * Uses `getCountFromServer` on each company's 4 subcollections (1 read unit per 1,000 index entries)
  * instead of downloading document contents, then estimates UTF-8 + metadata bytes.
  */
@@ -209,8 +208,8 @@ export async function fetchFirebaseUsageOverview(
   const db = requireFirestore();
 
   try {
-    const [companiesSnap, allowedUsersCount] = await Promise.all([
-      getDocs(query(collection(db, COMPANIES_COL), limit(500))),
+    const [companyDocs, allowedUsersCount] = await Promise.all([
+      cloudCompanyRepo.list(),
       (async (): Promise<number | null> => {
         if (!isAdmin) return null;
         try {
@@ -222,10 +221,6 @@ export async function fetchFirebaseUsageOverview(
         }
       })(),
     ]);
-
-    const companyDocs = companiesSnap.docs
-      .map((d) => mapCompanyDoc(d.id, d.data() as Record<string, unknown>))
-      .sort((a, b) => a.tenVietTat.localeCompare(b.tenVietTat, 'vi'));
 
     const companyStatsList: CompanyCloudStats[] = await Promise.all(
       companyDocs.map(async (company) => {

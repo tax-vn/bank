@@ -19,6 +19,7 @@ import type {
   ReconciliationLog,
 } from '../types';
 import { useStorage } from '../contexts/StorageContext';
+import { normalizeEmail } from '../services/firebase/allowedUsersRepo';
 import { parsePartnerListFromRows, readExcelOrCsvFile } from '../utils/excelParsers';
 import { formatCurrencyVN, removeDiacritics } from '../utils/normalizeVN';
 
@@ -45,10 +46,13 @@ export function CompanyManagerModal({
 }: CompanyManagerModalProps) {
   const {
     storageMode,
+    isAdmin,
+    allowedUser,
     workspaceName,
     repos: { companyRepo, bankAccountRepo, partnerRepo, logRepo },
   } = useStorage();
   const isCloud = storageMode === 'CLOUD';
+  const currentEmail = normalizeEmail(allowedUser?.email || '');
   const [tab, setTab] = useState<ManagerTab>(initialTab);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -94,12 +98,18 @@ export function CompanyManagerModal({
     setError('');
     setNotice('');
     setConfirmDeleteCompId(null);
-    if (startCreatingCompany) {
+    const canEditActive =
+      !activeCompany ||
+      !isCloud ||
+      isAdmin ||
+      !activeCompany.createdBy ||
+      activeCompany.createdBy === currentEmail;
+    if (startCreatingCompany || !canEditActive) {
       resetCompanyForm();
     } else if (activeCompany) {
       loadCompanyForm(activeCompany);
     }
-  }, [isOpen, initialTab, startCreatingCompany, activeCompany]);
+  }, [isOpen, initialTab, startCreatingCompany, activeCompany, isCloud, isAdmin, currentEmail]);
 
   useEffect(() => {
     if (!isOpen || !activeCompany) return;
@@ -549,6 +559,12 @@ export function CompanyManagerModal({
                   <div className="border border-slate-200 rounded-lg divide-y divide-slate-200 overflow-hidden">
                     {companies.map((c) => {
                       const isCurrent = activeCompany?.id === c.id;
+                      const isOwnerOrAdmin =
+                        !isCloud || isAdmin || !c.createdBy || c.createdBy === currentEmail;
+                      const sharedCount = (c.sharedWith || []).filter(
+                        (e) => e && e !== c.createdBy
+                      ).length;
+
                       return (
                         <div
                           key={c.id}
@@ -557,7 +573,7 @@ export function CompanyManagerModal({
                           }`}
                         >
                           <div className="min-w-0">
-                            <div className="flex items-center gap-2 text-xs">
+                            <div className="flex items-center gap-2 text-xs flex-wrap">
                               <span className="font-semibold text-slate-900">{c.tenVietTat}</span>
                               <span className="text-slate-300">·</span>
                               <span className="font-mono text-slate-700 tabular-nums">{c.mst}</span>
@@ -569,17 +585,36 @@ export function CompanyManagerModal({
                                   <span className="text-blue-700 font-medium">Đang mở</span>
                                 </>
                               )}
+                              {isCloud && !isOwnerOrAdmin && (
+                                <span className="px-1.5 py-0.5 text-[10px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200 rounded">
+                                  Được chia sẻ
+                                </span>
+                              )}
                             </div>
                             <div className="text-xs text-slate-500 truncate mt-0.5">{c.tenCongTy}</div>
+                            {isCloud && isAdmin && (
+                              <div className="mt-1 flex items-center gap-1.5 flex-wrap text-[10px]">
+                                <span className="px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded font-mono">
+                                  Tạo bởi: {c.createdBy || 'Chưa gán (Cũ)'}
+                                </span>
+                                {sharedCount > 0 && (
+                                  <span className="px-1.5 py-0.5 bg-blue-50 text-blue-700 rounded font-medium">
+                                    Chia sẻ: {sharedCount} Gmail
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => loadCompanyForm(c)}
-                              className="h-7 px-2.5 text-xs font-medium text-slate-700 border border-slate-200 rounded hover:bg-slate-50"
-                            >
-                              Sửa
-                            </button>
+                            {isOwnerOrAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => loadCompanyForm(c)}
+                                className="h-7 px-2.5 text-xs font-medium text-slate-700 border border-slate-200 rounded hover:bg-slate-50"
+                              >
+                                Sửa
+                              </button>
+                            )}
                             {!isCurrent && (
                               <button
                                 type="button"
@@ -589,24 +624,25 @@ export function CompanyManagerModal({
                                 Chọn
                               </button>
                             )}
-                            {confirmDeleteCompId === c.id ? (
-                              <button
-                                type="button"
-                                onClick={() => void handleDeleteCompany(c.id)}
-                                className="h-7 px-2.5 text-xs font-medium text-white bg-red-600 rounded hover:bg-red-700"
-                              >
-                                Xác nhận xóa
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteCompId(c.id)}
-                                className="p-1.5 text-slate-400 hover:text-red-600 rounded"
-                                title="Xóa công ty"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
+                            {isOwnerOrAdmin &&
+                              (confirmDeleteCompId === c.id ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteCompany(c.id)}
+                                  className="h-7 px-2.5 text-xs font-medium text-white bg-red-600 rounded hover:bg-red-700"
+                                >
+                                  Xác nhận xóa
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteCompId(c.id)}
+                                  className="p-1.5 text-slate-400 hover:text-red-600 rounded"
+                                  title="Xóa công ty"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              ))}
                           </div>
                         </div>
                       );

@@ -27,13 +27,20 @@ import {
   sanitizeRuleMatchType,
   type BatchOp,
 } from './batchUtils';
-import { cloudCompanyRepo, mapCompanyDoc } from './companyRepo';
+import { cloudCompanyRepo, lookupCloudMstOwnerCompanyId } from './companyRepo';
 import { mapBankAccountDoc } from './bankAccountRepo';
 import { mapPartnerDoc } from './partnerRepo';
 import { mapRuleDoc } from './ruleRepo';
 import { mapLogDoc } from './logRepo';
+import {
+  buildMstRegistryKey,
+  isPermissionDeniedError,
+  MST_OWNED_BY_OTHER_ERROR,
+  resolveCloudActor,
+} from './cloudSession';
 
 const COMPANIES_COL = 'companies';
+const MST_REGISTRY_COL = 'companyMstRegistry';
 
 export const cloudBackupService: IBackupService = {
   async exportBackup(companyIds?: string | string[]): Promise<BackupPayload> {
@@ -46,10 +53,8 @@ export const cloudBackupService: IBackupService = {
         : null;
 
     try {
-      const allCompaniesSnap = await getDocs(collection(db, COMPANIES_COL));
-      const allCompanies = allCompaniesSnap.docs.map((d) =>
-        mapCompanyDoc(d.id, d.data() as Record<string, unknown>)
-      );
+      // Strictly export ONLY companies the current user is authorized to access
+      const allCompanies = await cloudCompanyRepo.list();
 
       const targetCompanies: Company[] = requestedIds
         ? allCompanies.filter((c) => requestedIds.includes(c.id))
@@ -123,32 +128,57 @@ export const cloudBackupService: IBackupService = {
     mode: 'MERGE' | 'OVERWRITE'
   ): Promise<RestoreResult> {
     const db = requireFirestore();
+    const actor = await resolveCloudActor();
     try {
-      const existingCompaniesSnap = await getDocs(collection(db, COMPANIES_COL));
+      // Strictly query ONLY companies accessible to the current user (never unfiltered scan for member)
+      const accessibleCompanies = await cloudCompanyRepo.list();
       const existingById = new Map<string, Company>();
       const existingByMst = new Map<string, Company>();
-      for (const d of existingCompaniesSnap.docs) {
-        const c = mapCompanyDoc(d.id, d.data() as Record<string, unknown>);
+      for (const c of accessibleCompanies) {
         existingById.set(c.id, c);
         if (c.mst) existingByMst.set(c.mst, c);
       }
 
+      // Pre-check MST registry collisions BEFORE mutating anything:
+      // If a member tries to restore a company whose MST is already owned on Cloud by another Gmail
+      // (and not in their accessibleCompanies), reject immediately with a clear guidance message.
+      if (!actor.isAdmin) {
+        for (const comp of payload.companies) {
+          const cleanMst = clipString(comp.mst, 32);
+          if (!cleanMst) continue;
+          if (existingByMst.has(cleanMst)) continue;
+          const claimedCompanyId = await lookupCloudMstOwnerCompanyId(cleanMst);
+          if (claimedCompanyId && !existingById.has(claimedCompanyId)) {
+            throw new Error(MST_OWNED_BY_OTHER_ERROR);
+          }
+        }
+      }
+
       // 1. Handle OVERWRITE cleanup (subcollections deleted BEFORE parent companies in 450-op batches)
+      // Members may ONLY cascade-delete companies they own (createdBy === actor.email); Admin may delete any.
       if (mode === 'OVERWRITE') {
         const idsToDelete = new Set<string>();
+        const canDeleteCompany = (c: Company | undefined): boolean => {
+          if (!c) return false;
+          return actor.isAdmin || c.createdBy === actor.email;
+        };
+
         if (
           (payload.scope === 'SINGLE_COMPANY' || payload.scope === 'SELECTED_COMPANIES') &&
           payload.companies.length > 0
         ) {
           for (const comp of payload.companies) {
             const safeId = ensureValidDocId(comp.id);
-            if (existingById.has(safeId)) idsToDelete.add(safeId);
+            const byId = existingById.get(safeId);
+            if (canDeleteCompany(byId)) idsToDelete.add(safeId);
             const matchMst = existingByMst.get(clipString(comp.mst, 32));
-            if (matchMst) idsToDelete.add(matchMst.id);
+            if (canDeleteCompany(matchMst)) idsToDelete.add(matchMst!.id);
           }
         } else {
-          for (const cid of existingById.keys()) {
-            idsToDelete.add(cid);
+          for (const [cid, comp] of existingById.entries()) {
+            if (canDeleteCompany(comp)) {
+              idsToDelete.add(cid);
+            }
           }
         }
 
@@ -176,20 +206,25 @@ export const cloudBackupService: IBackupService = {
         const tenVietTat = (clipString(comp.tenVietTat, 100) || cleanMst).toUpperCase();
         const cheDoKeToan = sanitizeRegime(comp.cheDoKeToan);
         const compRef = doc(db, COMPANIES_COL, targetId);
+        const existingDoc = existingById.get(targetId);
 
-        if (existingById.has(targetId)) {
-          companyOps.push({
-            type: 'update',
-            ref: compRef,
-            data: {
-              mst: cleanMst,
-              tenCongTy,
-              tenVietTat,
-              cheDoKeToan,
-              updatedAt: serverTimestamp(),
-            },
-          });
+        if (existingDoc) {
+          // Only Admin or Owner may update parent company metadata (shared members skip parent metadata update)
+          if (actor.isAdmin || existingDoc.createdBy === actor.email) {
+            companyOps.push({
+              type: 'update',
+              ref: compRef,
+              data: {
+                mst: cleanMst,
+                tenCongTy,
+                tenVietTat,
+                cheDoKeToan,
+                updatedAt: serverTimestamp(),
+              },
+            });
+          }
         } else {
+          // New company created on Cloud via restore -> automatically owned by current Gmail, sharedWith = []
           companyOps.push({
             type: 'set',
             ref: compRef,
@@ -199,14 +234,38 @@ export const cloudBackupService: IBackupService = {
               tenCongTy,
               tenVietTat,
               cheDoKeToan,
+              createdBy: actor.email,
+              createdByName: actor.displayName,
+              sharedWith: [],
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             },
           });
+          const mstKey = buildMstRegistryKey(cleanMst);
+          if (mstKey) {
+            companyOps.push({
+              type: 'set',
+              ref: doc(db, MST_REGISTRY_COL, mstKey),
+              data: {
+                mst: mstKey,
+                companyId: targetId,
+                createdAt: serverTimestamp(),
+              },
+            });
+          }
         }
       }
 
-      await commitBatchOperations(db, companyOps);
+      try {
+        await commitBatchOperations(db, companyOps);
+      } catch (err) {
+        // If a member attempts to overwrite a company ID/MST belonging to another account on Cloud,
+        // Firestore Security Rules reject the batch with permission-denied -> surface clear user guidance.
+        if (!actor.isAdmin && isPermissionDeniedError(err)) {
+          throw new Error(MST_OWNED_BY_OTHER_ERROR);
+        }
+        throw err;
+      }
 
       const remapCompanyId = (rawCid: string): string | null => {
         const mapped = companyIdRemap.get(rawCid) ?? ensureValidDocId(rawCid);
@@ -374,6 +433,9 @@ export const cloudBackupService: IBackupService = {
         reconciliationLogs: logCount,
       };
     } catch (error) {
+      if (error instanceof Error && error.message === MST_OWNED_BY_OTHER_ERROR) {
+        throw error;
+      }
       handleFirestoreError(error, OperationType.WRITE, COMPANIES_COL);
     }
   },
@@ -381,15 +443,15 @@ export const cloudBackupService: IBackupService = {
   async getStats(): Promise<RestoreResult> {
     const db = requireFirestore();
     try {
-      const companiesSnap = await getDocs(collection(db, COMPANIES_COL));
+      const companies = await cloudCompanyRepo.list();
       let bankAccounts = 0;
       let partners = 0;
       let mappingRules = 0;
       let reconciliationLogs = 0;
 
       await Promise.all(
-        companiesSnap.docs.map(async (cDoc) => {
-          const cid = cDoc.id;
+        companies.map(async (comp) => {
+          const cid = comp.id;
           const [bCount, pCount, rCount, lCount] = await Promise.all([
             getCountFromServer(collection(db, COMPANIES_COL, cid, 'bankAccounts')),
             getCountFromServer(collection(db, COMPANIES_COL, cid, 'partners')),
@@ -404,7 +466,7 @@ export const cloudBackupService: IBackupService = {
       );
 
       return {
-        companies: companiesSnap.size,
+        companies: companies.length,
         bankAccounts,
         partners,
         mappingRules,

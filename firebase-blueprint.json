@@ -70,6 +70,21 @@
           "type": "string",
           "enum": ["TT99", "TT200", "TT133"]
         },
+        "createdBy": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 128,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"
+        },
+        "createdByName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "sharedWith": {
+          "type": "array",
+          "description": "Bounded list (max 100) of lowercase Gmail addresses granted access by Admin."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -80,6 +95,30 @@
         }
       },
       "required": ["id", "mst", "tenCongTy", "tenVietTat", "cheDoKeToan", "createdAt", "updatedAt"]
+    },
+    "CompanyMstRegistry": {
+      "title": "CompanyMstRegistry",
+      "description": "PII-free tax-code uniqueness lock preventing members from duplicating a company MST owned by another account.",
+      "type": "object",
+      "properties": {
+        "mst": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "companyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["mst", "companyId", "createdAt"]
     },
     "BankAccountRecord": {
       "title": "BankAccountRecord",
@@ -353,7 +392,11 @@
     },
     "/companies/{companyId}": {
       "schema": { "$ref": "#/entities/CompanyRecord" },
-      "description": "Shared company profiles accessible only to active allowedUsers."
+      "description": "Company profiles isolated per creator (createdBy) with centralized Admin sharing (sharedWith)."
+    },
+    "/companyMstRegistry/{mstKey}": {
+      "schema": { "$ref": "#/entities/CompanyMstRegistry" },
+      "description": "PII-free tax-code uniqueness lock preventing cross-account MST collisions."
     },
     "/companies/{companyId}/bankAccounts/{bankAccountId}": {
       "schema": { "$ref": "#/entities/BankAccountRecord" },

@@ -76,6 +76,31 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/companies/$(companyId));
     }
 
+    function isCompanyOwner(data) {
+      return 'createdBy' in data
+        && data.createdBy is string
+        && data.createdBy == authEmail();
+    }
+
+    function isSharedWithCaller(data) {
+      return 'sharedWith' in data
+        && data.sharedWith is list
+        && authEmail() in data.sharedWith;
+    }
+
+    function canAccessCompanyData(data) {
+      return isAdmin()
+        || isCompanyOwner(data)
+        || isSharedWithCaller(data);
+    }
+
+    function canAccessCompanyById(companyId) {
+      return companyExists(companyId)
+        && canAccessCompanyData(
+          get(/databases/$(database)/documents/companies/$(companyId)).data
+        );
+    }
+
     // =========================================================================
     // Pillar 2: Validation Blueprints (Synchronized with firebase-blueprint.json)
     // =========================================================================
@@ -103,12 +128,19 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSharedWithList(listVal) {
+      return listVal is list
+        && listVal.size() <= 100
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 128));
+    }
+
     function isValidCompany(data, companyId) {
       return data.keys().hasAll([
           'id', 'mst', 'tenCongTy', 'tenVietTat', 'cheDoKeToan', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'mst', 'tenCongTy', 'tenVietTat', 'cheDoKeToan', 'createdAt', 'updatedAt'
+          'id', 'mst', 'tenCongTy', 'tenVietTat', 'cheDoKeToan',
+          'createdBy', 'createdByName', 'sharedWith', 'createdAt', 'updatedAt'
         ])
         && data.id is string
         && data.id == companyId
@@ -124,8 +156,23 @@ service cloud.firestore {
         && data.tenVietTat.size() <= 100
         && data.cheDoKeToan is string
         && data.cheDoKeToan in ['TT99', 'TT200', 'TT133']
+        && (!('createdBy' in data) || isValidEmailId(data.createdBy))
+        && (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 120))
+        && (!('sharedWith' in data) || isValidSharedWithList(data.sharedWith))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidMstRegistry(data, mstKey) {
+      return data.keys().hasAll(['mst', 'companyId', 'createdAt'])
+        && data.keys().hasOnly(['mst', 'companyId', 'createdAt'])
+        && data.mst is string
+        && data.mst == mstKey
+        && isValidId(data.mst)
+        && data.mst.size() <= 64
+        && data.companyId is string
+        && isValidId(data.companyId)
+        && data.createdAt is timestamp;
     }
 
     function isValidColumnMapping(cfg) {
@@ -315,19 +362,66 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // Collection 2: /companies/{companyId} + 4 Subcollections
+    // Collection 2: /companyMstRegistry/{mstKey} (PII-Free MST Uniqueness Lock)
+    // =========================================================================
+
+    match /companyMstRegistry/{mstKey} {
+      allow get: if isVerifiedUser()
+        && isValidId(mstKey)
+        && isAllowedMember();
+
+      // Strictly forbid enumeration of registered tax codes
+      allow list: if false;
+
+      // Atomicity Guarantee (Pillar 7): caller must atomically create/own the linked company doc
+      allow create: if isVerifiedUser()
+        && isValidId(mstKey)
+        && isValidMstRegistry(incoming(), mstKey)
+        && incoming().createdAt == request.time
+        && isAllowedMember()
+        && existsAfter(/databases/$(database)/documents/companies/$(incoming().companyId))
+        && (
+          isAdmin()
+          || isCompanyOwner(getAfter(/databases/$(database)/documents/companies/$(incoming().companyId)).data)
+        );
+
+      allow update: if false;
+
+      allow delete: if isVerifiedUser()
+        && isValidId(mstKey)
+        && isAllowedMember()
+        && (
+          isAdmin()
+          || (
+            companyExists(existing().companyId)
+            && isCompanyOwner(get(/databases/$(database)/documents/companies/$(existing().companyId)).data)
+          )
+        );
+    }
+
+    // =========================================================================
+    // Collection 3: /companies/{companyId} + 4 Subcollections (Per-Creator Isolation)
     // =========================================================================
 
     match /companies/{companyId} {
       allow get: if isVerifiedUser()
         && isValidId(companyId)
-        && isAllowedMember();
+        && isAllowedMember()
+        && canAccessCompanyData(existing());
 
-      allow list: if isAllowedMember();
+      // Pillar 8 Secure List: enforces row-level isolation directly in rules.
+      // Admin passes via isAdmin(); Member queries MUST filter by createdBy == email OR sharedWith array-contains email.
+      allow list: if isVerifiedUser()
+        && isAllowedMember()
+        && canAccessCompanyData(existing());
 
       allow create: if isVerifiedUser()
         && isValidId(companyId)
         && isValidCompany(incoming(), companyId)
+        && 'createdBy' in incoming()
+        && incoming().createdBy == authEmail()
+        && 'sharedWith' in incoming()
+        && incoming().sharedWith.size() == 0
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && isAllowedMember();
@@ -340,29 +434,37 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isAllowedMember()
         && (
+          // Tier 1 (Admin): full company metadata, sharedWith delegation, and ownership transfer
           isAdmin()
-          || incoming().diff(existing()).affectedKeys().hasOnly([
-            'mst', 'tenCongTy', 'tenVietTat', 'cheDoKeToan', 'updatedAt'
-          ])
+          // Tier 2 (Company Owner): metadata updates only; NEVER createdBy / createdByName / sharedWith
+          || (
+            isCompanyOwner(existing())
+            && incoming().createdBy == existing().createdBy
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'mst', 'tenCongTy', 'tenVietTat', 'cheDoKeToan', 'updatedAt'
+            ])
+          )
         );
 
       allow delete: if isVerifiedUser()
         && isValidId(companyId)
-        && isAllowedMember();
+        && isAllowedMember()
+        && (isAdmin() || isCompanyOwner(existing()));
 
       // -----------------------------------------------------------------------
-      // Subcollection 2a: /companies/{companyId}/bankAccounts/{bankAccountId}
+      // Subcollection 3a: /companies/{companyId}/bankAccounts/{bankAccountId}
       // -----------------------------------------------------------------------
       match /bankAccounts/{bankAccountId} {
         allow get: if isVerifiedUser()
           && isValidId(companyId)
           && isValidId(bankAccountId)
           && isAllowedMember()
-          && companyExists(companyId);
+          && canAccessCompanyById(companyId);
 
-        allow list: if isAllowedMember()
+        allow list: if isVerifiedUser()
           && isValidId(companyId)
-          && companyExists(companyId);
+          && isAllowedMember()
+          && canAccessCompanyById(companyId);
 
         allow create: if isVerifiedUser()
           && isValidId(companyId)
@@ -371,7 +473,7 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && isAllowedMember()
-          && companyExists(companyId);
+          && canAccessCompanyById(companyId);
 
         allow update: if isVerifiedUser()
           && isValidId(companyId)
@@ -382,7 +484,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && isAllowedMember()
-          && companyExists(companyId)
+          && canAccessCompanyById(companyId)
           && (
             isAdmin()
             // Action: Update voucher sequence counters
@@ -406,22 +508,23 @@ service cloud.firestore {
           && isValidId(companyId)
           && isValidId(bankAccountId)
           && isAllowedMember()
-          && companyExists(companyId);
+          && canAccessCompanyById(companyId);
       }
 
       // -----------------------------------------------------------------------
-      // Subcollection 2b: /companies/{companyId}/partners/{partnerId}
+      // Subcollection 3b: /companies/{companyId}/partners/{partnerId}
       // -----------------------------------------------------------------------
       match /partners/{partnerId} {
         allow get: if isVerifiedUser()
           && isValidId(companyId)
           && isValidId(partnerId)
           && isAllowedMember()
-          && companyExists(companyId);
+          && canAccessCompanyById(companyId);
 
-        allow list: if isAllowedMember()
+        allow list: if isVerifiedUser()
           && isValidId(companyId)
-          && companyExists(companyId);
+          && isAllowedMember()
+          && canAccessCompanyById(companyId);
 
         allow create: if isVerifiedUser()
           && isValidId(companyId)
@@ -429,7 +532,7 @@ service cloud.firestore {
           && isValidPartner(incoming(), companyId, partnerId)
           && incoming().updatedAt == request.time
           && isAllowedMember()
-          && companyExists(companyId);
+          && canAccessCompanyById(companyId);
 
         allow update: if isVerifiedUser()
           && isValidId(companyId)
@@ -439,7 +542,7 @@ service cloud.firestore {
           && incoming().companyId == existing().companyId
           && incoming().updatedAt == request.time
           && isAllowedMember()
-          && companyExists(companyId)
+          && canAccessCompanyById(companyId)
           && (
             isAdmin()
             || incoming().diff(existing()).affectedKeys().hasOnly([
@@ -452,22 +555,23 @@ service cloud.firestore {
           && isValidId(companyId)
           && isValidId(partnerId)
           && isAllowedMember()
-          && companyExists(companyId);
+          && canAccessCompanyById(companyId);
       }
 
       // -----------------------------------------------------------------------
-      // Subcollection 2c: /companies/{companyId}/mappingRules/{ruleId}
+      // Subcollection 3c: /companies/{companyId}/mappingRules/{ruleId}
       // -----------------------------------------------------------------------
       match /mappingRules/{ruleId} {
         allow get: if isVerifiedUser()
           && isValidId(companyId)
           && isValidId(ruleId)
           && isAllowedMember()
-          && companyExists(companyId);
+          && canAccessCompanyById(companyId);
 
-        allow list: if isAllowedMember()
+        allow list: if isVerifiedUser()
           && isValidId(companyId)
-          && companyExists(companyId);
+          && isAllowedMember()
+          && canAccessCompanyById(companyId);
 
         allow create: if isVerifiedUser()
           && isValidId(companyId)
@@ -475,7 +579,7 @@ service cloud.firestore {
           && isValidMappingRule(incoming(), companyId, ruleId)
           && incoming().updatedAt == request.time
           && isAllowedMember()
-          && companyExists(companyId);
+          && canAccessCompanyById(companyId);
 
         allow update: if isVerifiedUser()
           && isValidId(companyId)
@@ -485,7 +589,7 @@ service cloud.firestore {
           && incoming().companyId == existing().companyId
           && incoming().updatedAt == request.time
           && isAllowedMember()
-          && companyExists(companyId)
+          && canAccessCompanyById(companyId)
           && (
             isAdmin()
             || incoming().diff(existing()).affectedKeys().hasOnly([
@@ -497,22 +601,23 @@ service cloud.firestore {
           && isValidId(companyId)
           && isValidId(ruleId)
           && isAllowedMember()
-          && companyExists(companyId);
+          && canAccessCompanyById(companyId);
       }
 
       // -----------------------------------------------------------------------
-      // Subcollection 2d: /companies/{companyId}/reconciliationLogs/{logId}
+      // Subcollection 3d: /companies/{companyId}/reconciliationLogs/{logId}
       // -----------------------------------------------------------------------
       match /reconciliationLogs/{logId} {
         allow get: if isVerifiedUser()
           && isValidId(companyId)
           && isValidId(logId)
           && isAllowedMember()
-          && companyExists(companyId);
+          && canAccessCompanyById(companyId);
 
-        allow list: if isAllowedMember()
+        allow list: if isVerifiedUser()
           && isValidId(companyId)
-          && companyExists(companyId);
+          && isAllowedMember()
+          && canAccessCompanyById(companyId);
 
         allow create: if isVerifiedUser()
           && isValidId(companyId)
@@ -520,7 +625,7 @@ service cloud.firestore {
           && isValidReconciliationLog(incoming(), companyId, logId)
           && incoming().createdAt == request.time
           && isAllowedMember()
-          && companyExists(companyId);
+          && canAccessCompanyById(companyId);
 
         // Append-only audit logs: forbid updates
         allow update: if false;
@@ -529,7 +634,7 @@ service cloud.firestore {
           && isValidId(companyId)
           && isValidId(logId)
           && isAllowedMember()
-          && companyExists(companyId);
+          && canAccessCompanyById(companyId);
       }
     }
   }
