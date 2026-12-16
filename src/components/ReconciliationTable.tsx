@@ -18,6 +18,7 @@ import type {
   BankAccount,
   Company,
   FilterTab,
+  InvoiceRecord,
   InvoiceSessionStats,
   Partner,
   PartnerType,
@@ -32,6 +33,7 @@ import {
 import {
   findSimilarRowsForPropagation,
   requiresPartnerCode,
+  type PartnerResyncResult,
 } from '../utils/reconciliationEngine';
 import {
   deriveSafeKeywordPattern,
@@ -56,13 +58,14 @@ interface ReconciliationTableProps {
   onClosingBalanceChange: (v: string) => void;
   onUpdateRow: (rowId: string, patch: Partial<ReconciledRow>) => void;
   onConfirmBatchMatch: (rowId: string) => void;
+  onSelectAmbiguousInvoice: (rowId: string, invoice: InvoiceRecord) => void;
   onAssignPartnerToRow: (params: {
     rowId: string;
     partner: Partner;
     saveAsRule: boolean;
     ruleMatchType: RuleMatchType;
     rulePattern: string;
-  }) => Promise<void>;
+  }) => Promise<PartnerResyncResult | void>;
   onCreateNewPartnerForRow: (params: {
     rowId?: string;
     maDoiTuong: string;
@@ -107,6 +110,7 @@ export function ReconciliationTable({
   onClosingBalanceChange,
   onUpdateRow,
   onConfirmBatchMatch,
+  onSelectAmbiguousInvoice,
   onAssignPartnerToRow,
   onCreateNewPartnerForRow,
   onApplyPartnerToSimilarRows,
@@ -135,6 +139,7 @@ export function ReconciliationTable({
 
   // Inline Partner Picker / Quick Create Modal state
   const [openComboboxRowId, setOpenComboboxRowId] = useState<string | null>(null);
+  const [ambiguousPickerRowId, setAmbiguousPickerRowId] = useState<string | null>(null);
   const [editingPartnerRow, setEditingPartnerRow] = useState<ReconciledRow | null>(null);
   const [pickerTab, setPickerTab] = useState<'SELECT' | 'CREATE'>('SELECT');
   const [pickerSearch, setPickerSearch] = useState('');
@@ -168,6 +173,7 @@ export function ReconciliationTable({
     const reviewOrMissing = rows.filter(
       (r) =>
         r.needsPartnerReview ||
+        r.matchTier === 'TIER2_AMBIGUOUS_AMOUNT' ||
         r.matchTier === 'TIER3_BATCH_SUGGESTED' ||
         missingSet.has(r.id) ||
         Boolean(r.taxRiskWarning)
@@ -192,7 +198,11 @@ export function ReconciliationTable({
       ) {
         matched++;
       }
-      if (r.needsPartnerReview || r.matchTier === 'TIER3_BATCH_SUGGESTED') {
+      if (
+        r.needsPartnerReview ||
+        r.matchTier === 'TIER2_AMBIGUOUS_AMOUNT' ||
+        r.matchTier === 'TIER3_BATCH_SUGGESTED'
+      ) {
         needsReview++;
       }
       if (missingSet.has(r.id) || Boolean(r.taxRiskWarning)) {
@@ -237,7 +247,13 @@ export function ReconciliationTable({
           return false;
         }
       } else if (activeTab === 'NEEDS_REVIEW') {
-        if (!r.needsPartnerReview && r.matchTier !== 'TIER3_BATCH_SUGGESTED') return false;
+        if (
+          !r.needsPartnerReview &&
+          r.matchTier !== 'TIER2_AMBIGUOUS_AMOUNT' &&
+          r.matchTier !== 'TIER3_BATCH_SUGGESTED'
+        ) {
+          return false;
+        }
       } else if (activeTab === 'ERRORS') {
         if (!missingSet.has(r.id) && !r.taxRiskWarning) return false;
       } else if (activeTab === 'NON_INVOICE') {
@@ -289,6 +305,52 @@ export function ReconciliationTable({
     for (const p of partners) m.set(p.maDoiTuong.trim().toUpperCase(), p);
     return m;
   }, [partners]);
+
+  const partnerByMst = useMemo(() => {
+    const m = new Map<string, Partner>();
+    for (const p of partners) {
+      if (p.mst?.trim()) m.set(p.mst.trim().toUpperCase(), p);
+    }
+    return m;
+  }, [partners]);
+
+  const ambiguousPickerRow = useMemo(
+    () => (ambiguousPickerRowId ? rows.find((r) => r.id === ambiguousPickerRowId) ?? null : null),
+    [ambiguousPickerRowId, rows]
+  );
+
+  const showResyncToast = (resync?: PartnerResyncResult | void) => {
+    if (!resync || resync.syncAction === 'UNCHANGED') return;
+    const unlinkedPart =
+      resync.unlinkedInvoiceNos.length > 0
+        ? `Đã gỡ liên kết HĐ lệch MST (${resync.unlinkedInvoiceNos.join(', ')})`
+        : '';
+    if (resync.syncAction === 'RELINKED_1_1') {
+      setToast(
+        `${unlinkedPart ? `${unlinkedPart} và ` : ''}Tự động nối lại HĐ ${resync.relinkedInvoiceNos.join(
+          ', '
+        )} theo đúng đối tượng vừa chọn.`
+      );
+      setTimeout(() => setToast(''), 5500);
+    } else if (resync.syncAction === 'RELINKED_BATCH_CONFIRMED') {
+      setToast(
+        `${unlinkedPart ? `${unlinkedPart} và ` : ''}Tự động nối lại danh sách HĐ (${resync.relinkedInvoiceNos.join(
+          ', '
+        )}) theo đối tượng vừa chọn.`
+      );
+      setTimeout(() => setToast(''), 5500);
+    } else if (resync.syncAction === 'RELINKED_BATCH_SUGGESTED') {
+      setToast(
+        `${unlinkedPart ? `${unlinkedPart} và ` : ''}Tìm thấy gợi ý gộp ${
+          resync.relinkedInvoiceNos.length
+        } HĐ (${resync.relinkedInvoiceNos.join(', ')}) của đối tượng mới.`
+      );
+      setTimeout(() => setToast(''), 5500);
+    } else if (resync.syncAction === 'UNLINKED_ONLY' && unlinkedPart) {
+      setToast(`${unlinkedPart} (chưa có hóa đơn khớp số tiền của đối tượng mới).`);
+      setTimeout(() => setToast(''), 5000);
+    }
+  };
 
   const checkAndOfferPropagation = (sourceRow: ReconciledRow, chosenPartner: Partner) => {
     const { hint, similarRowIds } = findSimilarRowsForPropagation(
@@ -344,13 +406,14 @@ export function ReconciliationTable({
           companyFullName: company.tenCongTy,
         });
 
-    await onAssignPartnerToRow({
+    const resync = await onAssignPartnerToRow({
       rowId: row.id,
       partner: chosen,
       saveAsRule: saveAsRule && derivedPattern.trim().length > 0,
       ruleMatchType: derivedRuleType,
       rulePattern: derivedPattern,
     });
+    showResyncToast(resync);
     checkAndOfferPropagation(row, chosen);
   };
 
@@ -909,7 +972,7 @@ export function ReconciliationTable({
                       className={`group align-top transition-colors ${
                         isMissingPartner
                           ? 'bg-red-50/40 hover:bg-red-50/70'
-                          : row.taxRiskWarning
+                          : row.taxRiskWarning || row.matchTier === 'TIER2_AMBIGUOUS_AMOUNT'
                           ? 'bg-amber-50/40 hover:bg-amber-50/70'
                           : 'hover:bg-slate-50/80'
                       }`}
@@ -1015,6 +1078,30 @@ export function ReconciliationTable({
                             )}
                           </div>
                         )}
+
+                        {row.matchTier === 'TIER2_AMBIGUOUS_AMOUNT' &&
+                          row.ambiguousInvoiceCandidates &&
+                          row.ambiguousInvoiceCandidates.length > 0 && (
+                            <div className="space-y-1.5">
+                              <div className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-amber-900 bg-amber-100 border border-amber-300 rounded">
+                                <AlertTriangle className="w-3 h-3 text-amber-700 shrink-0" />
+                                <span>
+                                  Trùng tiền (Có {row.ambiguousInvoiceCandidates.length} HĐ cùng số
+                                  tiền)
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-600 leading-snug">
+                                Chưa tự động chốt do thiếu thông tin định danh trên sao kê.
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setAmbiguousPickerRowId(row.id)}
+                                className="inline-flex items-center gap-1 h-6 px-2.5 text-[11px] font-semibold text-amber-950 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded transition-colors"
+                              >
+                                Chọn đúng HĐ ({row.ambiguousInvoiceCandidates.length})
+                              </button>
+                            </div>
+                          )}
 
                         {row.matchTier === 'TIER3_BATCH_SUGGESTED' && row.suggestedBatchInvoices && (
                           <div className="space-y-1">
@@ -1188,21 +1275,41 @@ export function ReconciliationTable({
                           }
 
                           if (needsCode) {
+                            const isAmbiguousRow =
+                              row.matchTier === 'TIER2_AMBIGUOUS_AMOUNT' &&
+                              Boolean(row.ambiguousInvoiceCandidates?.length);
                             return (
                               <div className="space-y-1.5">
                                 <div className="flex items-center justify-between gap-1.5 px-0.5">
-                                  <span className="flex items-center gap-1 text-[11px] font-semibold text-red-700">
-                                    <AlertOctagon className="w-3.5 h-3.5 shrink-0" />
-                                    CHƯA CÓ MÃ
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => openPartnerModal(row, 'CREATE')}
-                                    className="inline-flex items-center gap-1 h-5 px-1.5 text-[10px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded"
-                                  >
-                                    <UserPlus className="w-3 h-3" />
-                                    Tạo mới
-                                  </button>
+                                  {isAmbiguousRow ? (
+                                    <span className="flex items-center gap-1 text-[11px] font-semibold text-amber-800">
+                                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                      Cần chọn đúng HĐ trùng tiền
+                                    </span>
+                                  ) : (
+                                    <span className="flex items-center gap-1 text-[11px] font-semibold text-red-700">
+                                      <AlertOctagon className="w-3.5 h-3.5 shrink-0" />
+                                      CHƯA CÓ MÃ
+                                    </span>
+                                  )}
+                                  {isAmbiguousRow ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setAmbiguousPickerRowId(row.id)}
+                                      className="inline-flex items-center gap-1 h-5 px-2 text-[10px] font-semibold text-amber-900 bg-amber-50 border border-amber-300 hover:bg-amber-100 rounded whitespace-nowrap"
+                                    >
+                                      Chọn HĐ
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => openPartnerModal(row, 'CREATE')}
+                                      className="inline-flex items-center gap-1 h-5 px-1.5 text-[10px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded"
+                                    >
+                                      <UserPlus className="w-3 h-3" />
+                                      Tạo mới
+                                    </button>
+                                  )}
                                 </div>
                                 <PartnerSearchCombobox
                                   partners={partners}
@@ -1412,8 +1519,9 @@ export function ReconciliationTable({
                               saveAsRule: saveRuleChecked,
                               ruleMatchType,
                               rulePattern,
-                            }).then(() => {
+                            }).then((resync) => {
                               setEditingPartnerRow(null);
+                              showResyncToast(resync);
                               checkAndOfferPropagation(targetRow, p);
                             });
                           }}
@@ -1538,6 +1646,125 @@ export function ReconciliationTable({
           </div>
         </div>
       )}
+
+      {/* Ambiguous Same-Amount Invoice Picker Modal */}
+      {ambiguousPickerRow &&
+        ambiguousPickerRow.ambiguousInvoiceCandidates &&
+        ambiguousPickerRow.ambiguousInvoiceCandidates.length > 0 && (
+          <div className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-4">
+            <div className="bg-white border border-slate-200 rounded-xl shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
+              <div className="flex items-start justify-between gap-3 px-5 py-3.5 border-b border-slate-200 bg-amber-50/70">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Chọn đúng Hóa đơn trùng số tiền — Dòng #{ambiguousPickerRow.rowIndex}
+                    </h3>
+                  </div>
+                  <p className="text-xs text-slate-600 mt-1 whitespace-normal break-words leading-snug">
+                    Ngày <span className="font-mono">{ambiguousPickerRow.transactionDate}</span> · Số
+                    tiền{' '}
+                    <span className="font-mono font-bold text-slate-900">
+                      {formatCurrencyVN(
+                        ambiguousPickerRow.credit > 0
+                          ? ambiguousPickerRow.credit
+                          : ambiguousPickerRow.debit
+                      )}{' '}
+                      đ
+                    </span>{' '}
+                    · Diễn giải: <span className="text-slate-800">{ambiguousPickerRow.description}</span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAmbiguousPickerRowId(null)}
+                  className="p-1 text-slate-400 hover:text-slate-700 rounded-lg shrink-0"
+                  aria-label="Đóng"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-4 overflow-y-auto space-y-2">
+                <div className="text-xs text-slate-600 pb-1">
+                  Có{' '}
+                  <strong className="text-amber-800">
+                    {ambiguousPickerRow.ambiguousInvoiceCandidates.length} hóa đơn
+                  </strong>{' '}
+                  cùng số tiền chưa khớp. Bấm chọn đúng hóa đơn để điền đồng thời{' '}
+                  <strong>Số hóa đơn</strong> và <strong>Mã đối tượng</strong>:
+                </div>
+
+                {ambiguousPickerRow.ambiguousInvoiceCandidates.map((inv) => {
+                  const catalogPartner = inv.mst?.trim()
+                    ? partnerByMst.get(inv.mst.trim().toUpperCase()) ??
+                      partnerByCode.get(inv.mst.trim().toUpperCase())
+                    : undefined;
+                  return (
+                    <button
+                      key={inv.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectAmbiguousInvoice(ambiguousPickerRow.id, inv);
+                        setAmbiguousPickerRowId(null);
+                        setToast(
+                          catalogPartner
+                            ? `Đã chọn HĐ ${inv.soHoaDon} và gán mã ${catalogPartner.maDoiTuong} (${catalogPartner.tenDoiTuong}).`
+                            : `Đã chọn HĐ ${inv.soHoaDon} (${inv.tenDoiTuong} — MST ${inv.mst}).`
+                        );
+                        setTimeout(() => setToast(''), 5000);
+                      }}
+                      className="w-full text-left p-3.5 border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 rounded-lg transition-colors space-y-1"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-2 py-0.5 font-mono font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded">
+                            HĐ {inv.soHoaDon}
+                          </span>
+                          <span className="font-mono text-slate-600">Ngày {inv.ngayHoaDon}</span>
+                          <span className="text-slate-300">·</span>
+                          <span className="font-mono text-slate-700">
+                            MST: <strong>{inv.mst || '—'}</strong>
+                          </span>
+                          {catalogPartner && (
+                            <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold text-blue-800 bg-blue-50 border border-blue-200 rounded">
+                              Mã ĐT: {catalogPartner.maDoiTuong}
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-mono font-bold text-slate-900 tabular-nums">
+                          {formatCurrencyVN(inv.tongTien)} đ
+                        </span>
+                      </div>
+                      <div className="text-xs font-medium text-slate-800 whitespace-normal break-words leading-snug">
+                        {inv.tenDoiTuong}
+                      </div>
+                      {!catalogPartner && (
+                        <div className="text-[11px] text-amber-700">
+                          (MST này chưa có trong danh mục — chọn xong bạn có thể bấm &ldquo;Tạo
+                          mới&rdquo; để thêm nhanh)
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between text-xs">
+                <span className="text-slate-500">
+                  Hoặc đóng hộp thoại để gán trực tiếp Mã đối tượng trên bảng.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAmbiguousPickerRowId(null)}
+                  className="h-8 px-3.5 font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg"
+                >
+                  Đóng
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
     </div>
   );
 }

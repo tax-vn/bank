@@ -137,6 +137,7 @@ export type NonInvoiceCategory =
 export type MatchTier =
   | 'TIER1_NON_INVOICE'
   | 'TIER2_EXACT_1_1'
+  | 'TIER2_AMBIGUOUS_AMOUNT'
   | 'TIER3_BATCH_CONFIRMED'
   | 'TIER3_BATCH_SUGGESTED'
   | 'UNMATCHED';
@@ -168,6 +169,7 @@ export interface ReconciledRow {
   nonInvoiceCategory?: NonInvoiceCategory;
   matchedInvoices: InvoiceRecord[];
   suggestedBatchInvoices?: InvoiceRecord[];
+  ambiguousInvoiceCandidates?: InvoiceRecord[];
   matchNote: string;
 
   // Extracted statement metadata (Feature 1 & 2)

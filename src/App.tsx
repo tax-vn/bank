@@ -21,6 +21,7 @@ import type {
   BankAccount,
   ColumnMappingConfig,
   Company,
+  InvoiceRecord,
   InvoiceSessionStats,
   KeywordCategoryConfig,
   MappingRule,
@@ -48,8 +49,11 @@ import {
   DEFAULT_KEYWORD_CONFIGS,
   extractBulkRuleCandidates,
   loadTier1KeywordConfigs,
+  reassignPartnerAndResyncInvoices,
   runReconciliationEngine,
   saveTier1KeywordConfigs,
+  selectAmbiguousInvoiceOnRow,
+  type PartnerResyncResult,
 } from './utils/reconciliationEngine';
 import { normalizeCompanyName } from './utils/normalizeVN';
 import {
@@ -130,6 +134,7 @@ export default function App() {
     DEFAULT_KEYWORD_CONFIGS
   );
   const [reconciledRows, setReconciledRows] = useState<ReconciledRow[]>([]);
+  const [sessionInvoices, setSessionInvoices] = useState<InvoiceRecord[]>([]);
   const [newSessionPartners, setNewSessionPartners] = useState<Partner[]>([]);
   const [openingBalanceInput, setOpeningBalanceInput] = useState('0');
   const [closingBalanceInput, setClosingBalanceInput] = useState('');
@@ -166,6 +171,7 @@ export default function App() {
     setBuyInvoiceFile(null);
     setSellInvoiceFile(null);
     setInvoiceStats({ buyCount: 0, sellCount: 0, excludedCancelledCount: 0 });
+    setSessionInvoices([]);
     setReconciledRows([]);
     setNewSessionPartners([]);
     setOpeningBalanceInput('0');
@@ -416,6 +422,7 @@ export default function App() {
           companyShortName: bundle.company.tenVietTat,
           companyFullName: bundle.company.tenCongTy,
         });
+        setSessionInvoices(mergedInvoices);
         setReconciledRows(reconciled);
         setStage('RECONCILE');
       } else {
@@ -485,6 +492,7 @@ export default function App() {
       companyFullName: activeCompany.tenCongTy,
     });
 
+    setSessionInvoices(mergedInvoices);
     setReconciledRows(reconciled);
     setNewSessionPartners([]);
     setStage('RECONCILE');
@@ -519,30 +527,35 @@ export default function App() {
     setReconciledRows((prev) => confirmBatchMatchOnRow(prev, rowId, partners));
   };
 
+  const handleSelectAmbiguousInvoice = (rowId: string, invoice: InvoiceRecord) => {
+    setReconciledRows((prev) => selectAmbiguousInvoiceOnRow(prev, rowId, invoice, partners));
+  };
+
   const handleAssignPartnerToRow = async (params: {
     rowId: string;
     partner: Partner;
     saveAsRule: boolean;
     ruleMatchType: RuleMatchType;
     rulePattern: string;
-  }) => {
+  }): Promise<PartnerResyncResult | void> => {
     if (!activeCompany) return;
     const targetRow = reconciledRows.find((r) => r.id === params.rowId);
 
+    const resync = reassignPartnerAndResyncInvoices(
+      reconciledRows,
+      params.rowId,
+      params.partner,
+      sessionInvoices,
+      'MANUAL'
+    );
     setReconciledRows((prev) =>
-      prev.map((r) =>
-        r.id === params.rowId
-          ? {
-              ...r,
-              maDoiTuong: params.partner.maDoiTuong,
-              tenDoiTuong: params.partner.tenDoiTuong,
-              mstDoiTuong: params.partner.mst || r.mstDoiTuong,
-              diaChiDoiTuong: params.partner.diaChi,
-              partnerSource: 'MANUAL',
-              needsPartnerReview: false,
-            }
-          : r
-      )
+      reassignPartnerAndResyncInvoices(
+        prev,
+        params.rowId,
+        params.partner,
+        sessionInvoices,
+        'MANUAL'
+      ).nextRows
     );
 
     if (params.saveAsRule && params.rulePattern.trim()) {
@@ -564,6 +577,8 @@ export default function App() {
         setRules(updatedRules);
       }
     }
+
+    return resync;
   };
 
   const handleCreateNewPartnerForRow = async (params: {
@@ -605,28 +620,37 @@ export default function App() {
       : undefined;
 
     if (params.rowId || created.mst) {
-      setReconciledRows((prev) =>
-        prev.map((r) => {
-          const sameRow = Boolean(params.rowId) && r.id === params.rowId;
-          const sameUnmappedMst =
-            !r.maDoiTuong &&
-            Boolean(created.mst) &&
-            (r.mstDoiTuong === created.mst || r.matchedInvoices[0]?.mst === created.mst);
-
-          if (sameRow || sameUnmappedMst) {
+      setReconciledRows((prev) => {
+        let next = prev;
+        if (params.rowId) {
+          next = reassignPartnerAndResyncInvoices(
+            next,
+            params.rowId,
+            created,
+            sessionInvoices,
+            'MANUAL'
+          ).nextRows;
+        }
+        if (created.mst) {
+          next = next.map((r) => {
+            if (r.id === params.rowId) return r;
+            const sameUnmappedMst =
+              !r.maDoiTuong &&
+              (r.mstDoiTuong === created.mst || r.matchedInvoices[0]?.mst === created.mst);
+            if (!sameUnmappedMst) return r;
             return {
               ...r,
               maDoiTuong: created.maDoiTuong,
               tenDoiTuong: created.tenDoiTuong,
               mstDoiTuong: created.mst || r.mstDoiTuong,
               diaChiDoiTuong: created.diaChi,
-              partnerSource: sameRow ? 'MANUAL' : 'MST_INVOICE',
+              partnerSource: 'MST_INVOICE',
               needsPartnerReview: false,
             };
-          }
-          return r;
-        })
-      );
+          });
+        }
+        return next;
+      });
     }
 
     if (params.saveAsRule && targetRow) {
@@ -672,23 +696,20 @@ export default function App() {
     tkCoGoiY?: string;
   }) => {
     if (!activeCompany || params.rowIds.length === 0) return;
-    const idSet = new Set(params.rowIds);
 
-    setReconciledRows((prev) =>
-      prev.map((r) =>
-        idSet.has(r.id)
-          ? {
-              ...r,
-              maDoiTuong: params.partner.maDoiTuong,
-              tenDoiTuong: params.partner.tenDoiTuong,
-              mstDoiTuong: params.partner.mst || r.mstDoiTuong,
-              diaChiDoiTuong: params.partner.diaChi,
-              partnerSource: 'RULE_COMPANY',
-              needsPartnerReview: false,
-            }
-          : r
-      )
-    );
+    setReconciledRows((prev) => {
+      let next = prev;
+      for (const rid of params.rowIds) {
+        next = reassignPartnerAndResyncInvoices(
+          next,
+          rid,
+          params.partner,
+          sessionInvoices,
+          'RULE_COMPANY'
+        ).nextRows;
+      }
+      return next;
+    });
 
     if (
       params.hint.trim() &&
@@ -722,21 +743,19 @@ export default function App() {
     }
     const idSet = new Set(params.rowIds);
 
-    setReconciledRows((prev) =>
-      prev.map((r) =>
-        idSet.has(r.id)
-          ? {
-              ...r,
-              maDoiTuong: params.partner.maDoiTuong,
-              tenDoiTuong: params.partner.tenDoiTuong,
-              mstDoiTuong: params.partner.mst || r.mstDoiTuong,
-              diaChiDoiTuong: params.partner.diaChi,
-              partnerSource: 'MANUAL',
-              needsPartnerReview: false,
-            }
-          : r
-      )
-    );
+    setReconciledRows((prev) => {
+      let next = prev;
+      for (const rid of params.rowIds) {
+        next = reassignPartnerAndResyncInvoices(
+          next,
+          rid,
+          params.partner,
+          sessionInvoices,
+          'MANUAL'
+        ).nextRows;
+      }
+      return next;
+    });
 
     let savedRule = false;
     let ruleRejectedReason: string | undefined;
@@ -1149,6 +1168,7 @@ export default function App() {
             onClosingBalanceChange={setClosingBalanceInput}
             onUpdateRow={handleUpdateRow}
             onConfirmBatchMatch={handleConfirmBatchMatch}
+            onSelectAmbiguousInvoice={handleSelectAmbiguousInvoice}
             onAssignPartnerToRow={handleAssignPartnerToRow}
             onCreateNewPartnerForRow={handleCreateNewPartnerForRow}
             onApplyPartnerToSimilarRows={handleApplyPartnerToSimilarRows}

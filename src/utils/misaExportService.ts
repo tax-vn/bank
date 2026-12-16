@@ -158,6 +158,7 @@ function buildReconciliationReportSheet(
     if (missingSet.has(row.id)) statusParts.push('LỖI: Thiếu/Sai mã công nợ');
     if (row.taxRiskWarning) statusParts.push('CẢNH BÁO: Rủi ro khấu trừ thuế');
     if (row.needsPartnerReview) statusParts.push('Cần duyệt mã gợi ý');
+    if (row.matchTier === 'TIER2_AMBIGUOUS_AMOUNT') statusParts.push('Trùng tiền — Chờ chọn đúng HĐ');
     if (row.matchTier === 'TIER3_BATCH_SUGGESTED') statusParts.push('Chờ xác nhận khớp gộp');
     const statusText = statusParts.length > 0 ? statusParts.join(' | ') : 'Hợp lệ';
 

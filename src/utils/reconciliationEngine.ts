@@ -558,12 +558,75 @@ export interface RunReconciliationParams {
   companyFullName?: string;
 }
 
-interface PartnerHintMatchResult {
-  partner: Partner;
-  score: number;
-  source: 'HINT_NAME_AUTO' | 'FUZZY_NAME';
+type PrePartnerConfidence = 'HIGH' | 'MEDIUM' | 'NONE';
+
+interface PreIdentifyPartnerResult {
+  confidence: PrePartnerConfidence;
+  prePartner?: Partner;
+  rule?: MappingRule;
+  score?: number;
+  source: 'RULE_COMPANY' | 'HINT_NAME_AUTO' | 'FUZZY_NAME' | 'NONE';
   needsReview: boolean;
   candidates: Partner[];
+}
+
+function normalizeMstKey(raw?: string): string {
+  return (raw || '').replace(/[^0-9A-Za-z-]/g, '').trim().toUpperCase();
+}
+
+function getInvoiceEntityKey(inv: InvoiceRecord): string {
+  const mst = normalizeMstKey(inv.mst);
+  if (mst) return `MST:${mst}`;
+  const core = normalizeCompanyName(inv.tenDoiTuong) || normalizeTextUpper(inv.tenDoiTuong);
+  return core ? `NAME:${core}` : `INV:${inv.id}`;
+}
+
+/**
+ * Kiểm tra xem hóa đơn có thuộc về đúng đối tượng (Partner) hay không.
+ * - Nếu cả 2 bên đều có MST: BẮT BUỘC trùng MST tuyệt đối (khác MST = chắc chắn khác đối tượng).
+ * - Nếu đối tượng chỉ lưu MST ở trường `maDoiTuong`: đối chiếu theo `maDoiTuong`.
+ * - Nếu thiếu MST ở một trong hai bên: đối chiếu theo tên lõi (>= 80%).
+ */
+export function invoiceMatchesPartner(inv: InvoiceRecord, partner: Partner): boolean {
+  const invMst = normalizeMstKey(inv.mst);
+  const partnerMst = normalizeMstKey(partner.mst);
+  const partnerCode = normalizeMstKey(partner.maDoiTuong);
+
+  if (invMst && partnerMst) {
+    return invMst === partnerMst;
+  }
+  if (invMst && !partnerMst && partnerCode && invMst === partnerCode) {
+    return true;
+  }
+
+  const invCore = normalizeCompanyName(inv.tenDoiTuong);
+  const partnerCore = normalizeCompanyName(partner.tenDoiTuong);
+  if (!invCore || !partnerCore) return false;
+  if (invCore === partnerCore) return true;
+
+  return (
+    calculateCompanyMatchScore(inv.tenDoiTuong, partner.tenDoiTuong) >= 80 ||
+    calculateCompanyMatchScore(partner.tenDoiTuong, inv.tenDoiTuong) >= 80
+  );
+}
+
+function findCatalogPartnerForInvoice(
+  inv: InvoiceRecord,
+  partnerByMst: Map<string, Partner>,
+  partnerByCode: Map<string, Partner>
+): Partner | undefined {
+  const mst = normalizeMstKey(inv.mst);
+  if (!mst) return undefined;
+  return partnerByMst.get(mst) ?? partnerByCode.get(mst);
+}
+
+function scoreInvoiceDateProximity(invTimestamp: number, rowTimestamp: number): number {
+  if (invTimestamp <= 0 || rowTimestamp <= 0) return 0;
+  const diffDays = (rowTimestamp - invTimestamp) / 86400000;
+  if (diffDays >= 0) {
+    return Math.max(0, 20 - diffDays * 0.4);
+  }
+  return -15;
 }
 
 export function runReconciliationEngine(params: RunReconciliationParams): ReconciledRow[] {
@@ -581,8 +644,10 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
   const partnerByMst = new Map<string, Partner>();
   const partnerByCode = new Map<string, Partner>();
   for (const p of partners) {
-    if (p.mst) partnerByMst.set(p.mst.trim(), p);
-    partnerByCode.set(p.maDoiTuong.toUpperCase(), p);
+    const mstKey = normalizeMstKey(p.mst);
+    if (mstKey) partnerByMst.set(mstKey, p);
+    const codeKey = normalizeMstKey(p.maDoiTuong);
+    if (codeKey) partnerByCode.set(codeKey, p);
   }
 
   // Pre-normalize invoice numbers
@@ -592,7 +657,6 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
   }
 
   const usedInvoiceIds = new Set<string>();
-  const results: ReconciledRow[] = [];
 
   // Pre-build normalized partner pool
   const partnerSearchPool = partners.map((p) => ({
@@ -605,17 +669,17 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
     extracted: ExtractedStatementInfo
   ): { partner: Partner; rule: MappingRule } | null => {
     const stk = row.counterpartyAccount.trim();
-    // Priority 2A: Exact counterparty STK rule
+    // Priority 1A: Exact counterparty STK rule
     if (stk) {
       for (const r of rules) {
         if (r.matchType === 'COUNTERPARTY_STK' && r.pattern.trim() === stk) {
-          const p = partnerByCode.get(r.maDoiTuong.toUpperCase());
+          const p = partnerByCode.get(normalizeMstKey(r.maDoiTuong));
           if (p) return { partner: p, rule: r };
         }
       }
     }
 
-    // Priority 2B: Keyword rule against cleanedDescription, counterpartyHint & counterpartyName
+    // Priority 1B: Validated keyword rule against cleanedDescription, counterpartyHint & counterpartyName
     const combinedUpper = normalizeTextUpper(
       `${extracted.cleanedDescription} ${extracted.counterpartyHint} ${row.counterpartyName}`
     );
@@ -637,7 +701,7 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
           ? combinedUpper.includes(patUpper)
           : ` ${combinedUpper} `.includes(` ${patUpper} `));
       if (matched) {
-        const p = partnerByCode.get(r.maDoiTuong.toUpperCase());
+        const p = partnerByCode.get(normalizeMstKey(r.maDoiTuong));
         if (p) return { partner: p, rule: r };
       }
     }
@@ -645,23 +709,38 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
   };
 
   /**
-   * Tính năng 3: Nâng cấp khớp tên đối tượng ưu tiên dùng `counterpartyHint`
-   * (1) tenLoiDoiTuong chứa trọn vẹn counterpartyHint (kể cả tên ngắn như "5T", "ATCHI", "VINH PHU")
-   * (2) Độ tương đồng token Jaccard / Dice >= 70%
-   * - Duy nhất 1 đối tượng & hint >= 4 ký tự -> HINT_NAME_AUTO (Xanh dương nhạt, không cần duyệt)
-   * - Tên ngắn (< 4 ký tự như "5T") hoặc >= 2 đối tượng -> FUZZY_NAME (Vàng, Cần duyệt + danh sách ứng viên)
+   * PHA 1 — Tiền nhận diện đối tượng (`preIdentifyPartner`) từ dữ liệu Sao kê TRƯỚC khi khớp Hóa đơn:
+   * (a) Khớp chính xác qua `mappingRules` (STK / Từ khóa) -> độ tin cậy HIGH
+   * (b) Khớp tên đối tác rõ ràng trên diễn giải (`counterpartyHint` / `counterpartyName` / diễn giải sạch) so với tên lõi trong `partners`:
+   *     - Duy nhất 1 đối tượng đạt độ tương đồng >= 80% -> gắn `prePartner` (độ tin cậy HIGH)
+   *     - >= 2 đối tượng tương tự hoặc độ tương đồng 65%–79% -> lưu `candidates` (độ tin cậy MEDIUM)
    */
-  const findPartnerByHintOrFuzzy = (
+  const preIdentifyPartner = (
     row: ParsedStatementRow,
     extracted: ExtractedStatementInfo
-  ): PartnerHintMatchResult | null => {
+  ): PreIdentifyPartnerResult => {
+    // (a) Khớp chính xác qua mappingRules
+    const byRule = findPartnerByRules(row, extracted);
+    if (byRule) {
+      return {
+        confidence: 'HIGH',
+        prePartner: byRule.partner,
+        rule: byRule.rule,
+        score: 100,
+        source: 'RULE_COMPANY',
+        needsReview: false,
+        candidates: [byRule.partner],
+      };
+    }
+
+    // (b1) Khớp cụm tên đối tác tách được (counterpartyHint)
     const hint = extracted.counterpartyHint.trim();
     if (hint) {
       const scored: { partner: Partner; score: number }[] = [];
       for (const item of partnerSearchPool) {
         if (!item.coreName && !item.partner.tenDoiTuong) continue;
         const score = calculateHintPartnerScore(hint, item.coreName || item.partner.tenDoiTuong);
-        if (score >= 70) {
+        if (score >= 65) {
           scored.push({ partner: item.partner, score });
         }
       }
@@ -669,150 +748,286 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
       if (scored.length > 0) {
         scored.sort((a, b) => b.score - a.score);
         const topScore = scored[0].score;
-        // Nếu có đối tượng khớp trọn vẹn cụm tên (>= 96), xét nhóm ứng viên cùng mức khớp cao (>= 95)
-        const strongTier =
-          topScore >= 96 ? scored.filter((s) => s.score >= 95) : scored.filter((s) => s.score >= 70);
+        const strongMatches =
+          topScore >= 96
+            ? scored.filter((s) => s.score >= 95)
+            : scored.filter((s) => s.score >= 80);
         const compactHintLen = hint.replace(/\s+/g, '').length;
-        const isUniqueLongHint = strongTier.length === 1 && compactHintLen >= 4;
+
+        if (strongMatches.length === 1 && strongMatches[0].score >= 80) {
+          const isLongEnoughForAuto = compactHintLen >= 4;
+          return {
+            confidence: 'HIGH',
+            prePartner: strongMatches[0].partner,
+            score: strongMatches[0].score,
+            source: isLongEnoughForAuto ? 'HINT_NAME_AUTO' : 'FUZZY_NAME',
+            needsReview: !isLongEnoughForAuto,
+            candidates: scored.slice(0, 8).map((s) => s.partner),
+          };
+        }
 
         return {
-          partner: scored[0].partner,
+          confidence: 'MEDIUM',
+          prePartner: scored[0].partner,
           score: topScore,
-          source: isUniqueLongHint ? 'HINT_NAME_AUTO' : 'FUZZY_NAME',
-          needsReview: !isUniqueLongHint,
+          source: 'FUZZY_NAME',
+          needsReview: true,
           candidates: scored.slice(0, 8).map((s) => s.partner),
         };
       }
     }
 
-    // Fallback: khớp tên trên toàn bộ counterpartyName + diễn giải đã làm sạch
+    // (b2) Khớp tên đối ứng từ cột riêng của ngân hàng (`counterpartyName`) hoặc diễn giải đã làm sạch
     const searchTarget = `${row.counterpartyName} ${extracted.cleanedDescription}`.trim();
-    if (!searchTarget) return null;
+    if (searchTarget) {
+      const fallbackScored: { partner: Partner; score: number }[] = [];
+      for (const item of partnerSearchPool) {
+        if (!item.coreName) continue;
+        const score = calculateCompanyMatchScore(searchTarget, item.coreName);
+        if (score >= 65) {
+          fallbackScored.push({ partner: item.partner, score });
+        }
+      }
 
-    const fallbackScored: { partner: Partner; score: number }[] = [];
-    for (const item of partnerSearchPool) {
-      if (!item.coreName) continue;
-      const score = calculateCompanyMatchScore(searchTarget, item.coreName);
-      if (score >= 70) {
-        fallbackScored.push({ partner: item.partner, score });
+      if (fallbackScored.length > 0) {
+        fallbackScored.sort((a, b) => b.score - a.score);
+        const highMatches = fallbackScored.filter((s) => s.score >= 80);
+
+        if (highMatches.length === 1 && row.counterpartyName.trim().length >= 4) {
+          return {
+            confidence: 'HIGH',
+            prePartner: highMatches[0].partner,
+            score: highMatches[0].score,
+            source: 'HINT_NAME_AUTO',
+            needsReview: false,
+            candidates: fallbackScored.slice(0, 8).map((s) => s.partner),
+          };
+        }
+
+        return {
+          confidence: 'MEDIUM',
+          prePartner: fallbackScored[0].partner,
+          score: fallbackScored[0].score,
+          source: 'FUZZY_NAME',
+          needsReview: true,
+          candidates: fallbackScored.slice(0, 8).map((s) => s.partner),
+        };
       }
     }
 
-    if (fallbackScored.length === 0) return null;
-    fallbackScored.sort((a, b) => b.score - a.score);
-
     return {
-      partner: fallbackScored[0].partner,
-      score: fallbackScored[0].score,
-      source: 'FUZZY_NAME',
-      needsReview: true,
-      candidates: fallbackScored.slice(0, 8).map((s) => s.partner),
+      confidence: 'NONE',
+      source: 'NONE',
+      needsReview: false,
+      candidates: [],
     };
   };
 
-  // Helper áp dụng ánh xạ đối tác 3 lớp cho một dòng
-  const resolvePartnerForRow = (
+  /**
+   * PHA 3 — Chốt `Mã đối tượng` cuối cùng:
+   * - Nếu Pha 2 đã khớp chuẩn hóa đơn -> lấy Mã đối tượng theo MST của hóa đơn đó (đã được đảm bảo không mâu thuẫn sao kê),
+   *   vẫn giữ TK Nợ/Có gợi ý nếu quy tắc khớp cùng đối tượng.
+   * - Nếu Pha 2 không tìm thấy hóa đơn khớp (đặt cọc, thanh toán trước, trả nợ kỳ trước...) nhưng Pha 1 đã xác định được
+   *   `prePartner` -> giữ nguyên Mã đối tượng của `prePartner`.
+   */
+  const finalizePartnerForRow = (
     row: ParsedStatementRow,
-    extracted: ExtractedStatementInfo,
+    preId: PreIdentifyPartnerResult,
     baseAccounts: { tkNo: string; tkCo: string },
     matchedInvoices: InvoiceRecord[]
   ) => {
-    let maDoiTuong = '';
-    let tenDoiTuong = matchedInvoices[0]?.tenDoiTuong || row.counterpartyName || '';
-    let mstDoiTuong = matchedInvoices[0]?.mst || '';
-    let diaChiDoiTuong = '';
-    let partnerSource: ReconciledRow['partnerSource'] = 'NONE';
-    let partnerConfidence: number | undefined;
-    let needsPartnerReview = false;
-    let partnerCandidates: Partner[] | undefined;
     let tkNo = baseAccounts.tkNo;
     let tkCo = baseAccounts.tkCo;
 
-    // Layer 1: Exact MST from matched invoice(s)
-    const invMst = matchedInvoices[0]?.mst?.trim();
-    const byMst = invMst ? partnerByMst.get(invMst) : undefined;
-    if (byMst) {
-      maDoiTuong = byMst.maDoiTuong;
-      tenDoiTuong = byMst.tenDoiTuong;
-      mstDoiTuong = byMst.mst;
-      diaChiDoiTuong = byMst.diaChi;
-      partnerSource = 'MST_INVOICE';
+    if (matchedInvoices.length > 0) {
+      const primaryInv = matchedInvoices[0];
+      const byMst = findCatalogPartnerForInvoice(primaryInv, partnerByMst, partnerByCode);
+
+      if (byMst) {
+        if (
+          preId.rule &&
+          normalizeMstKey(preId.prePartner?.maDoiTuong) === normalizeMstKey(byMst.maDoiTuong)
+        ) {
+          if (preId.rule.tkNoGoiY) tkNo = preId.rule.tkNoGoiY;
+          if (preId.rule.tkCoGoiY) tkCo = preId.rule.tkCoGoiY;
+        }
+        return {
+          maDoiTuong: byMst.maDoiTuong,
+          tenDoiTuong: byMst.tenDoiTuong,
+          mstDoiTuong: byMst.mst || primaryInv.mst,
+          diaChiDoiTuong: byMst.diaChi,
+          partnerSource: 'MST_INVOICE' as const,
+          partnerConfidence: undefined,
+          needsPartnerReview: false,
+          partnerCandidates: undefined,
+          tkNo,
+          tkCo,
+        };
+      }
+
+      // Nếu MST trên hóa đơn chưa có trong danh mục nhưng khớp với prePartner qua tên lõi -> giữ prePartner
+      if (preId.prePartner && invoiceMatchesPartner(primaryInv, preId.prePartner)) {
+        if (preId.rule?.tkNoGoiY) tkNo = preId.rule.tkNoGoiY;
+        if (preId.rule?.tkCoGoiY) tkCo = preId.rule.tkCoGoiY;
+        return {
+          maDoiTuong: preId.prePartner.maDoiTuong,
+          tenDoiTuong: preId.prePartner.tenDoiTuong,
+          mstDoiTuong: preId.prePartner.mst || primaryInv.mst,
+          diaChiDoiTuong: preId.prePartner.diaChi,
+          partnerSource: preId.source,
+          partnerConfidence: preId.score,
+          needsPartnerReview: false,
+          partnerCandidates: preId.candidates.length > 1 ? preId.candidates : undefined,
+          tkNo,
+          tkCo,
+        };
+      }
+
+      // Hóa đơn khớp nhưng đối tượng chưa tạo trong danh mục -> hiển thị MST & Tên từ hóa đơn để tạo nhanh
       return {
-        maDoiTuong,
-        tenDoiTuong,
-        mstDoiTuong,
-        diaChiDoiTuong,
-        partnerSource,
-        partnerConfidence,
-        needsPartnerReview,
-        partnerCandidates,
+        maDoiTuong: '',
+        tenDoiTuong: primaryInv.tenDoiTuong || row.counterpartyName || '',
+        mstDoiTuong: primaryInv.mst || '',
+        diaChiDoiTuong: '',
+        partnerSource: 'NONE' as const,
+        partnerConfidence: undefined,
+        needsPartnerReview: false,
+        partnerCandidates: preId.candidates.length > 0 ? preId.candidates : undefined,
         tkNo,
         tkCo,
       };
     }
 
-    // Layer 2: Company Mapping Rules (STK / Keyword)
-    const byRule = findPartnerByRules(row, extracted);
-    if (byRule) {
-      maDoiTuong = byRule.partner.maDoiTuong;
-      tenDoiTuong = byRule.partner.tenDoiTuong;
-      mstDoiTuong = byRule.partner.mst || mstDoiTuong;
-      diaChiDoiTuong = byRule.partner.diaChi;
-      partnerSource = 'RULE_COMPANY';
-      if (byRule.rule.tkNoGoiY) tkNo = byRule.rule.tkNoGoiY;
-      if (byRule.rule.tkCoGoiY) tkCo = byRule.rule.tkCoGoiY;
+    // Không có hóa đơn khớp -> giữ nguyên kết quả tiền nhận diện từ Pha 1
+    if (preId.prePartner && preId.confidence !== 'NONE') {
+      if (preId.rule?.tkNoGoiY) tkNo = preId.rule.tkNoGoiY;
+      if (preId.rule?.tkCoGoiY) tkCo = preId.rule.tkCoGoiY;
       return {
-        maDoiTuong,
-        tenDoiTuong,
-        mstDoiTuong,
-        diaChiDoiTuong,
-        partnerSource,
-        partnerConfidence,
-        needsPartnerReview,
-        partnerCandidates,
+        maDoiTuong: preId.prePartner.maDoiTuong,
+        tenDoiTuong: preId.prePartner.tenDoiTuong,
+        mstDoiTuong: preId.prePartner.mst,
+        diaChiDoiTuong: preId.prePartner.diaChi,
+        partnerSource: preId.source,
+        partnerConfidence: preId.score,
+        needsPartnerReview: preId.needsReview,
+        partnerCandidates: preId.candidates.length > 0 ? preId.candidates : undefined,
         tkNo,
         tkCo,
       };
-    }
-
-    // Layer 3: Upgraded counterpartyHint + Token/Fuzzy match
-    const byHint = findPartnerByHintOrFuzzy(row, extracted);
-    if (byHint) {
-      maDoiTuong = byHint.partner.maDoiTuong;
-      tenDoiTuong = byHint.partner.tenDoiTuong;
-      mstDoiTuong = byHint.partner.mst || mstDoiTuong;
-      diaChiDoiTuong = byHint.partner.diaChi;
-      partnerSource = byHint.source;
-      partnerConfidence = byHint.score;
-      needsPartnerReview = byHint.needsReview;
-      partnerCandidates = byHint.candidates;
     }
 
     return {
-      maDoiTuong,
-      tenDoiTuong,
-      mstDoiTuong,
-      diaChiDoiTuong,
-      partnerSource,
-      partnerConfidence,
-      needsPartnerReview,
-      partnerCandidates,
+      maDoiTuong: '',
+      tenDoiTuong: row.counterpartyName || '',
+      mstDoiTuong: '',
+      diaChiDoiTuong: '',
+      partnerSource: 'NONE' as const,
+      partnerConfidence: undefined,
+      needsPartnerReview: false,
+      partnerCandidates: preId.candidates.length > 0 ? preId.candidates : undefined,
       tkNo,
       tkCo,
     };
   };
 
-  // PASS 1: Tiền xử lý 3 bước + Tầng 1 (Không hóa đơn) + Tầng 2 (Khớp HĐ đơn & danh sách HĐ)
-  for (const row of statementRows) {
+  /**
+   * Tính điểm xác thực danh tính & ngày cho từng hóa đơn ứng viên cùng số tiền (Pha 2):
+   * - +100 điểm: Trùng Số hóa đơn đã tách (`SoHD_ChuanHoa`) VÀ không mâu thuẫn đối tượng
+   * - +80 điểm: MST hoặc tên đối tượng trên hóa đơn khớp với `prePartner` / `candidatePartners` (hoặc khớp tên trực tiếp >= 80%)
+   * - +20 điểm: Ngày hóa đơn gần nhất và <= ngày giao dịch sao kê
+   */
+  const scoreSingleInvoiceCandidate = (
+    inv: InvoiceRecord,
+    row: ParsedStatementRow,
+    extracted: ExtractedStatementInfo,
+    descUpper: string,
+    preId: PreIdentifyPartnerResult
+  ): {
+    inv: InvoiceRecord;
+    identityScore: number;
+    dateScore: number;
+    totalScore: number;
+    hasInvNoMatch: boolean;
+    matchesPartner: boolean;
+  } => {
+    let identityScore = 0;
+
+    const matchesPrePartner = Boolean(
+      preId.prePartner && invoiceMatchesPartner(inv, preId.prePartner)
+    );
+    const matchesAnyCandidate =
+      matchesPrePartner || preId.candidates.some((c) => invoiceMatchesPartner(inv, c));
+
+    const directHintScore = extracted.counterpartyHint
+      ? calculateHintPartnerScore(extracted.counterpartyHint, inv.tenDoiTuong)
+      : 0;
+    const directDescScore = calculateCompanyMatchScore(
+      `${row.counterpartyName} ${extracted.cleanedDescription}`,
+      inv.tenDoiTuong
+    );
+    const bestDirectNameScore = Math.max(directHintScore, directDescScore);
+
+    // Kiểm tra mâu thuẫn đối tượng: nếu HIGH thì đã bị lọc ở ngoài, kiểm tra thêm cho MEDIUM
+    const hasPartnerConflict =
+      preId.confidence === 'HIGH' && Boolean(preId.prePartner) && !matchesPrePartner;
+
+    const hasInvNoMatch =
+      !hasPartnerConflict &&
+      descriptionContainsInvoiceNo(descUpper, extracted.invoiceNumbers, inv.soHoaDon);
+
+    if (hasInvNoMatch) {
+      identityScore += 100;
+    }
+
+    if (matchesAnyCandidate) {
+      identityScore += 80;
+    } else if (bestDirectNameScore >= 80) {
+      identityScore += 80;
+    } else if (bestDirectNameScore >= 65) {
+      identityScore += Math.round((bestDirectNameScore / 100) * 80); // 52..63
+    } else if (bestDirectNameScore >= 40) {
+      identityScore += Math.round((bestDirectNameScore / 100) * 50); // 20..39 (< 50)
+    }
+
+    const dateScore = scoreInvoiceDateProximity(inv.ngayTimestamp, row.dateTimestamp);
+
+    return {
+      inv,
+      identityScore,
+      dateScore,
+      totalScore: identityScore + dateScore,
+      hasInvNoMatch,
+      matchesPartner: matchesAnyCandidate || bestDirectNameScore >= 80,
+    };
+  };
+
+  interface PreparedRowContext {
+    index: number;
+    row: ParsedStatementRow;
+    isCredit: boolean;
+    isDebit: boolean;
+    amount: number;
+    targetDirection: 'BAN_RA' | 'MUA_VAO' | null;
+    extracted: ExtractedStatementInfo;
+    descUpper: string;
+    preId: PreIdentifyPartnerResult;
+    baseAccounts: { tkNo: string; tkCo: string };
+  }
+
+  const results = new Array<ReconciledRow>(statementRows.length);
+  const phase2Queue: PreparedRowContext[] = [];
+
+  // ==================== PHA 1: TIỀN XỬ LÝ + TẦNG 1 + TIỀN NHẬN DIỆN ĐỐI TƯỢNG ====================
+  for (let i = 0; i < statementRows.length; i++) {
+    const row = statementRows[i];
     const isCredit = row.credit > 0;
     const isDebit = row.debit > 0;
     const amount = isCredit ? row.credit : row.debit;
 
-    // Tính năng 1 & 2: Làm sạch diễn giải & trích xuất counterpartyHint + invoiceNumbers
     const extracted = extractStatementMetadata(row.description, companyShortName, companyFullName);
     const descUpper = normalizeTextUpper(extracted.cleanedWithoutTail || row.description);
 
-    // Tầng 1: Phân loại nghiệp vụ không có hóa đơn (bao gồm Nộp thuế NSNN, Trả nợ vay, CK nội bộ...)
+    // Tầng 1: Phân loại nghiệp vụ không có hóa đơn (Thuế, Phí, Lãi, Lương, BHXH, Vay, Nội bộ, Nộp/Rút TM)
     const nonInv = detectNonInvoiceCategory(row, extracted, keywordConfigs);
     if (nonInv) {
       const accounts = suggestDefaultAccounts(
@@ -822,7 +1037,7 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
         descUpper,
         nonInv.config
       );
-      results.push({
+      results[i] = {
         id: generateId(),
         ...row,
         matchTier: 'TIER1_NON_INVOICE',
@@ -844,15 +1059,61 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
         tkNo: accounts.tkNo,
         tkCo: accounts.tkCo,
         khoanMucCp: '',
-      });
+      };
       continue;
     }
 
     const targetDirection =
       isCredit && !isDebit ? 'BAN_RA' : isDebit && !isCredit ? 'MUA_VAO' : null;
     const baseAccounts = suggestDefaultAccounts(regime, isCredit);
+    const preId = preIdentifyPartner(row, extracted);
 
-    // Tầng 2A (Tính năng 2.4): Tách được danh sách nhiều số hóa đơn (VD: CAC HD 1907, 1942, 1943)
+    phase2Queue.push({
+      index: i,
+      row,
+      isCredit,
+      isDebit,
+      amount,
+      targetDirection,
+      extracted,
+      descUpper,
+      preId,
+      baseAccounts,
+    });
+  }
+
+  // ==================== PHA 2 & PHA 3: KHỚP HÓA ĐƠN CÓ RÀNG BUỘC ĐỐI TƯỢNG ====================
+  // Chạy 2 lượt ưu tiên: các dòng có định danh rõ (prePartner HIGH hoặc có Số HĐ) khớp trước
+  // để không bị dòng mơ hồ ở đầu sao kê chiếm nhầm hóa đơn của dòng rõ ràng phía sau.
+  const highIdentityQueue: PreparedRowContext[] = [];
+  const lowIdentityQueue: PreparedRowContext[] = [];
+  for (const ctx of phase2Queue) {
+    const hasStrongIdentity =
+      ctx.preId.confidence === 'HIGH' ||
+      (!ctx.extracted.isContractNotInvoice && ctx.extracted.invoiceNumbers.length > 0);
+    if (hasStrongIdentity) highIdentityQueue.push(ctx);
+    else lowIdentityQueue.push(ctx);
+  }
+
+  const orderedPhase2 = [...highIdentityQueue, ...lowIdentityQueue];
+
+  for (const ctx of orderedPhase2) {
+    const {
+      index,
+      row,
+      isCredit,
+      isDebit,
+      amount,
+      targetDirection,
+      extracted,
+      descUpper,
+      preId,
+      baseAccounts,
+    } = ctx;
+
+    const hasHighPrePartner = preId.confidence === 'HIGH' && Boolean(preId.prePartner);
+
+    // ---------- Pha 2A: Danh sách nhiều số hóa đơn (VD: CAC HD 1907, 1942, 1943) ----------
     if (
       targetDirection &&
       !extracted.isContractNotInvoice &&
@@ -860,35 +1121,48 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
       amount > 0
     ) {
       const extractedSet = new Set(extracted.invoiceNumbers);
-      const matchingNoInvoices = invoices.filter(
-        (inv) =>
-          !usedInvoiceIds.has(inv.id) &&
-          inv.loai === targetDirection &&
-          extractedSet.has(invoiceNormNoMap.get(inv.id) || '')
-      );
+      const matchingNoInvoices = invoices.filter((inv) => {
+        if (
+          usedInvoiceIds.has(inv.id) ||
+          inv.loai !== targetDirection ||
+          !extractedSet.has(invoiceNormNoMap.get(inv.id) || '')
+        ) {
+          return false;
+        }
+        // Quy tắc khóa chéo bắt buộc khi prePartner có độ tin cậy HIGH
+        if (hasHighPrePartner && preId.prePartner) {
+          return invoiceMatchesPartner(inv, preId.prePartner);
+        }
+        return true;
+      });
 
-      // Gom theo MST (hoặc tên đối tượng chuẩn hóa nếu thiếu MST)
-      const groupsByMst = new Map<string, InvoiceRecord[]>();
+      const groupsByEntity = new Map<string, InvoiceRecord[]>();
       for (const inv of matchingNoInvoices) {
-        const key = inv.mst.trim() || `NAME:${normalizeCompanyName(inv.tenDoiTuong)}`;
-        const arr = groupsByMst.get(key) || [];
+        const key = getInvoiceEntityKey(inv);
+        const arr = groupsByEntity.get(key) || [];
         arr.push(inv);
-        groupsByMst.set(key, arr);
+        groupsByEntity.set(key, arr);
       }
 
       let bestMultiMatch: InvoiceRecord[] | null = null;
       let bestMultiScore = -1;
 
-      for (const group of groupsByMst.values()) {
+      for (const group of groupsByEntity.values()) {
         const picked = pickExactInvoicesForExtractedList(group, extracted.invoiceNumbers, amount);
         if (!picked || picked.length === 0) continue;
+
+        const matchesPre = Boolean(
+          preId.prePartner && invoiceMatchesPartner(picked[0], preId.prePartner)
+        );
+        const matchesCand =
+          matchesPre || preId.candidates.some((c) => invoiceMatchesPartner(picked[0], c));
         const hintScore = extracted.counterpartyHint
           ? calculateHintPartnerScore(extracted.counterpartyHint, picked[0].tenDoiTuong)
           : calculateCompanyMatchScore(
               `${row.counterpartyName} ${extracted.cleanedDescription}`,
               picked[0].tenDoiTuong
             );
-        const totalScore = hintScore + picked.length * 10;
+        const totalScore = (matchesCand ? 80 : 0) + hintScore + picked.length * 10;
         if (totalScore > bestMultiScore) {
           bestMultiScore = totalScore;
           bestMultiMatch = picked;
@@ -897,7 +1171,7 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
 
       if (bestMultiMatch && bestMultiMatch.length > 0) {
         for (const inv of bestMultiMatch) usedInvoiceIds.add(inv.id);
-        const partnerRes = resolvePartnerForRow(row, extracted, baseAccounts, bestMultiMatch);
+        const partnerRes = finalizePartnerForRow(row, preId, baseAccounts, bestMultiMatch);
         const taxRiskWarning = checkTaxRiskForRow(
           row.debit,
           row.counterpartyName,
@@ -905,7 +1179,7 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
           bestMultiMatch
         );
 
-        results.push({
+        results[index] = {
           id: generateId(),
           ...row,
           matchTier: 'TIER3_BATCH_CONFIRMED',
@@ -921,85 +1195,78 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
           ...partnerRes,
           khoanMucCp: '',
           taxRiskWarning,
-        });
+        };
         continue;
       }
     }
 
-    // Tầng 2B: Khớp 1-1 chính xác (ưu tiên trùng SoHD_ChuanHoa + counterpartyHint khi trùng số HĐ nhỏ)
+    // ---------- Pha 2B: Khớp 1-1 có ràng buộc đối tượng + Chống trùng tiền mơ hồ ----------
     let matchedInv: InvoiceRecord | null = null;
+    let ambiguousCandidates: InvoiceRecord[] | null = null;
 
     if (targetDirection && !extracted.isContractNotInvoice && amount > 0) {
-      const exactAmountCandidates = invoices.filter(
+      let candidatePool = invoices.filter(
         (inv) =>
           !usedInvoiceIds.has(inv.id) &&
           inv.loai === targetDirection &&
           Math.abs(inv.tongTien - amount) < 1
       );
 
-      // Nếu tách được đúng 1 số hóa đơn: ưu tiên lọc các hóa đơn trùng SoHD_ChuanHoa trước
-      let candidatePool = exactAmountCandidates;
-      if (extracted.invoiceNumbers.length === 1) {
-        const targetNormNo = extracted.invoiceNumbers[0];
-        const byInvNo = exactAmountCandidates.filter(
-          (inv) => invoiceNormNoMap.get(inv.id) === targetNormNo
-        );
-        if (byInvNo.length > 0) {
-          candidatePool = byInvNo;
-        }
+      // QUY TẮC KHÓA CHÉO BẮT BUỘC: Nếu đã xác định prePartner độ tin cậy HIGH,
+      // CHỈ ĐƯỢC PHÉP khớp với hóa đơn trùng MST hoặc tên lõi của prePartner đó.
+      if (hasHighPrePartner && preId.prePartner) {
+        const lockedPartner = preId.prePartner;
+        candidatePool = candidatePool.filter((inv) => invoiceMatchesPartner(inv, lockedPartner));
       }
 
-      if (candidatePool.length === 1) {
-        matchedInv = candidatePool[0];
-      } else if (candidatePool.length > 1) {
-        let bestScore = -9999;
-        for (const inv of candidatePool) {
-          let score = 0;
+      if (candidatePool.length > 0) {
+        const scored = candidatePool
+          .map((inv) => scoreSingleInvoiceCandidate(inv, row, extracted, descUpper, preId))
+          .sort((a, b) => {
+            if (b.totalScore !== a.totalScore) return b.totalScore - a.totalScore;
+            if (b.identityScore !== a.identityScore) return b.identityScore - a.identityScore;
+            return b.dateScore - a.dateScore;
+          });
 
-          // (a) Khớp số hóa đơn đã chuẩn hóa (bỏ số 0 ở đầu)
-          if (
-            descriptionContainsInvoiceNo(descUpper, extracted.invoiceNumbers, inv.soHoaDon)
-          ) {
-            score += 120;
+        if (scored.length === 1) {
+          const only = scored[0];
+          // Bảo vệ: nếu sao kê có tên đối tác MEDIUM (khớp 1 nhóm ứng viên trong danh mục),
+          // không tự động gán vào hóa đơn duy nhất của một đối tượng hoàn toàn khác không hề khớp tên hay số HĐ.
+          const conflictsMediumHint =
+            preId.confidence === 'MEDIUM' && !only.hasInvNoMatch && only.identityScore < 40;
+          if (!conflictsMediumHint) {
+            matchedInv = only.inv;
           }
-
-          // (b) Ưu tiên mạnh khớp counterpartyHint (đặc biệt khi nhiều NCC cùng có HĐ 01, 4, 10, 44, 50)
-          if (extracted.counterpartyHint) {
-            const hintScore = calculateHintPartnerScore(
-              extracted.counterpartyHint,
-              inv.tenDoiTuong
-            );
-            score += (hintScore / 100) * 140;
-          }
-
-          // (c) Khớp tên lõi từ counterpartyName + diễn giải sạch
-          const nameScore = calculateCompanyMatchScore(
-            `${row.counterpartyName} ${extracted.cleanedDescription}`,
-            inv.tenDoiTuong
+        } else {
+          const distinctEntityKeys = new Set(scored.map((s) => getInvoiceEntityKey(s.inv)));
+          const best = scored[0];
+          const bestDiffEntity = scored.find(
+            (s) => getInvoiceEntityKey(s.inv) !== getInvoiceEntityKey(best.inv)
           );
-          score += (nameScore / 100) * 60;
 
-          // (d) Ngày hóa đơn gần nhất <= ngày sao kê
-          if (inv.ngayTimestamp > 0 && row.dateTimestamp > 0) {
-            const diffDays = (row.dateTimestamp - inv.ngayTimestamp) / 86400000;
-            if (diffDays >= 0) {
-              score += Math.max(0, 30 - diffDays * 0.5);
-            } else {
-              score -= 20;
-            }
-          }
+          // Kiểm tra trùng tiền mơ hồ giữa >= 2 đối tượng khác nhau:
+          // - Điểm xác thực danh tính < 50 (không ghi số HĐ và không rõ tên đối tác), HOẶC
+          // - 2 đối tượng khác nhau ngang điểm danh tính (chênh < 15 điểm) mà không có số HĐ xác nhận.
+          const isAmbiguousTie =
+            distinctEntityKeys.size >= 2 &&
+            (best.identityScore < 50 ||
+              (bestDiffEntity !== undefined &&
+                !best.hasInvNoMatch &&
+                Math.abs(best.identityScore - bestDiffEntity.identityScore) < 15));
 
-          if (score > bestScore) {
-            bestScore = score;
-            matchedInv = inv;
+          if (isAmbiguousTie) {
+            ambiguousCandidates = scored.map((s) => s.inv);
+          } else {
+            matchedInv = best.inv;
           }
         }
       }
     }
 
+    // Kết quả 1: Khớp 1-1 chuẩn (không mâu thuẫn đối tượng)
     if (matchedInv) {
       usedInvoiceIds.add(matchedInv.id);
-      const partnerRes = resolvePartnerForRow(row, extracted, baseAccounts, [matchedInv]);
+      const partnerRes = finalizePartnerForRow(row, preId, baseAccounts, [matchedInv]);
       const taxRiskWarning = checkTaxRiskForRow(
         row.debit,
         row.counterpartyName,
@@ -1007,7 +1274,7 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
         [matchedInv]
       );
 
-      results.push({
+      results[index] = {
         id: generateId(),
         ...row,
         matchTier: 'TIER2_EXACT_1_1',
@@ -1022,12 +1289,51 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
         ...partnerRes,
         khoanMucCp: '',
         taxRiskWarning,
-      });
+      };
       continue;
     }
 
-    // Chưa khớp Tầng 1/2 -> ánh xạ đối tác qua Layer 2 (Quy tắc) -> Layer 3 (counterpartyHint / Fuzzy)
-    const partnerRes = resolvePartnerForRow(row, extracted, baseAccounts, []);
+    // Kết quả 2: Trùng tiền nhưng mơ hồ giữa nhiều hóa đơn của các đối tượng khác nhau
+    if (ambiguousCandidates && ambiguousCandidates.length >= 2) {
+      const candidatePartnersMap = new Map<string, Partner>();
+      for (const inv of ambiguousCandidates) {
+        const p = findCatalogPartnerForInvoice(inv, partnerByMst, partnerByCode);
+        if (p) candidatePartnersMap.set(p.id, p);
+      }
+      for (const p of preId.candidates) {
+        candidatePartnersMap.set(p.id, p);
+      }
+
+      results[index] = {
+        id: generateId(),
+        ...row,
+        matchTier: 'TIER2_AMBIGUOUS_AMOUNT',
+        matchedInvoices: [],
+        ambiguousInvoiceCandidates: ambiguousCandidates,
+        matchNote: `Trùng tiền (Có ${ambiguousCandidates.length} HĐ cùng số tiền) — Cần chọn đúng HĐ`,
+        counterpartyHint: extracted.counterpartyHint || undefined,
+        extractedInvoiceNumbers:
+          extracted.invoiceNumbers.length > 0 ? extracted.invoiceNumbers : undefined,
+        isContractNotInvoice: extracted.isContractNotInvoice || undefined,
+        isInstallmentHint: extracted.isInstallmentHint || undefined,
+        installmentLabel: extracted.installmentLabel,
+        maDoiTuong: '',
+        tenDoiTuong: row.counterpartyName || '',
+        mstDoiTuong: '',
+        diaChiDoiTuong: '',
+        partnerSource: 'NONE',
+        needsPartnerReview: true,
+        partnerCandidates:
+          candidatePartnersMap.size > 0 ? Array.from(candidatePartnersMap.values()) : undefined,
+        tkNo: baseAccounts.tkNo,
+        tkCo: baseAccounts.tkCo,
+        khoanMucCp: '',
+      };
+      continue;
+    }
+
+    // Kết quả 3 (Pha 3): Chưa khớp hóa đơn nhưng vẫn giữ nguyên Mã đối tượng từ Pha 1 nếu có
+    const partnerRes = finalizePartnerForRow(row, preId, baseAccounts, []);
     const baseUnmatchedNote =
       isDebit || isCredit
         ? extracted.installmentLabel
@@ -1035,7 +1341,7 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
           : 'Chưa khớp hóa đơn'
         : '';
 
-    results.push({
+    results[index] = {
       id: generateId(),
       ...row,
       matchTier: 'UNMATCHED',
@@ -1049,10 +1355,11 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
       installmentLabel: extracted.installmentLabel,
       ...partnerRes,
       khoanMucCp: '',
-    });
+    };
   }
 
-  // PASS 2: Tầng 3A — Gợi ý thanh toán gộp (1 dòng sao kê ↔ Nhiều hóa đơn - Subset Sum)
+  // ==================== PASS 2: TẦNG 3A — GỢI Ý THANH TOÁN GỘP (1-NHIỀU) ====================
+  // Luôn khóa chặt theo đối tượng đã nhận diện (không bao giờ gộp hóa đơn của MST khác)
   for (const row of results) {
     if (row.matchTier !== 'UNMATCHED' || row.isContractNotInvoice) continue;
     const isCredit = row.credit > 0;
@@ -1064,38 +1371,54 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
       isCredit && !isDebit ? 'BAN_RA' : isDebit && !isCredit ? 'MUA_VAO' : null;
     if (!targetDirection) continue;
 
-    let candidateMst = row.mstDoiTuong.trim();
-    if (!candidateMst) {
+    const assignedPartner = row.maDoiTuong
+      ? partnerByCode.get(normalizeMstKey(row.maDoiTuong))
+      : undefined;
+
+    let candidateMst = normalizeMstKey(row.mstDoiTuong || assignedPartner?.mst);
+    if (!candidateMst && !assignedPartner) {
       const unusedDir = invoices.filter(
         (inv) => !usedInvoiceIds.has(inv.id) && inv.loai === targetDirection && inv.mst
       );
       const uniqueMsts = new Map<string, string>();
       for (const inv of unusedDir) {
-        if (!uniqueMsts.has(inv.mst)) uniqueMsts.set(inv.mst, inv.tenDoiTuong);
+        const key = normalizeMstKey(inv.mst);
+        if (key && !uniqueMsts.has(key)) uniqueMsts.set(key, inv.tenDoiTuong);
       }
-      let bestMstScore = 0;
+
+      const scoredMsts: { mst: string; score: number }[] = [];
       for (const [mst, name] of uniqueMsts.entries()) {
         const s = row.counterpartyHint
           ? calculateHintPartnerScore(row.counterpartyHint, name)
           : calculateCompanyMatchScore(`${row.counterpartyName} ${row.description}`, name);
-        if (s >= 70 && s > bestMstScore) {
-          bestMstScore = s;
-          candidateMst = mst;
+        if (s >= 80) {
+          scoredMsts.push({ mst, score: s });
         }
+      }
+      scoredMsts.sort((a, b) => b.score - a.score);
+      // Chỉ tự động gán MST để tìm tổ hợp gộp nếu có duy nhất 1 MST rõ ràng (>= 80%)
+      if (
+        scoredMsts.length === 1 ||
+        (scoredMsts.length >= 2 && scoredMsts[0].score - scoredMsts[1].score >= 15)
+      ) {
+        candidateMst = scoredMsts[0].mst;
       }
     }
 
-    if (!candidateMst) continue;
+    if (!candidateMst && !assignedPartner) continue;
 
-    const eligibleInvoices = invoices.filter(
-      (inv) =>
-        !usedInvoiceIds.has(inv.id) &&
-        inv.loai === targetDirection &&
-        inv.mst.trim() === candidateMst &&
-        (inv.ngayTimestamp === 0 ||
-          row.dateTimestamp === 0 ||
-          inv.ngayTimestamp <= row.dateTimestamp)
-    );
+    const eligibleInvoices = invoices.filter((inv) => {
+      if (usedInvoiceIds.has(inv.id) || inv.loai !== targetDirection) return false;
+      if (
+        inv.ngayTimestamp > 0 &&
+        row.dateTimestamp > 0 &&
+        inv.ngayTimestamp > row.dateTimestamp
+      ) {
+        return false;
+      }
+      if (assignedPartner) return invoiceMatchesPartner(inv, assignedPartner);
+      return normalizeMstKey(inv.mst) === candidateMst;
+    });
 
     const subset = findSubsetSumSafe(eligibleInvoices, amount);
     if (subset && subset.length >= 2) {
@@ -1106,7 +1429,7 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
         .join(', ')})`;
 
       if (!row.maDoiTuong) {
-        const p = partnerByMst.get(candidateMst);
+        const p = findCatalogPartnerForInvoice(subset[0], partnerByMst, partnerByCode);
         if (p) {
           row.maDoiTuong = p.maDoiTuong;
           row.tenDoiTuong = p.tenDoiTuong;
@@ -1119,8 +1442,7 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
     }
   }
 
-  // PASS 3: Tầng 3B (Tính năng 4) — Khớp thanh toán nhiều đợt (Nhiều dòng sao kê ↔ 1 hóa đơn)
-  // VD: COC MUA XE NANG CTY 5T (50tr) + TT PHAN CON LAI MUA XE NANG CTY 5T (309.64tr) = 1 HĐ (359.64tr)
+  // ==================== PASS 3: TẦNG 3B — THANH TOÁN NHIỀU ĐỢT (NHIỀU-1) ====================
   const unmatchedGroups = new Map<
     string,
     {
@@ -1142,8 +1464,8 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
     const direction: 'BAN_RA' | 'MUA_VAO' | null =
       isCredit && !isDebit ? 'BAN_RA' : isDebit && !isCredit ? 'MUA_VAO' : null;
     if (!direction) continue;
-    const mstKey = row.mstDoiTuong.trim();
-    const codeKey = row.maDoiTuong.trim().toUpperCase();
+    const mstKey = normalizeMstKey(row.mstDoiTuong);
+    const codeKey = normalizeMstKey(row.maDoiTuong);
     const hintKey = (row.counterpartyHint || '').trim().toUpperCase();
 
     const entityKey = mstKey
@@ -1169,20 +1491,17 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
 
   for (const group of unmatchedGroups.values()) {
     if (group.rows.length < 2) continue;
+    const groupPartner = group.maDoiTuong ? partnerByCode.get(group.maDoiTuong) : undefined;
 
-    // Lọc các hóa đơn chưa khớp thuộc cùng đối tượng & cùng chiều tiền
     const partnerInvoices = invoices
       .filter((inv) => {
         if (usedInvoiceIds.has(inv.id) || inv.loai !== group.direction || inv.tongTien <= 0) {
           return false;
         }
-        if (group.mst && inv.mst.trim() === group.mst) return true;
-        if (group.maDoiTuong && inv.mst.trim()) {
-          const p = partnerByMst.get(inv.mst.trim());
-          if (p && p.maDoiTuong.toUpperCase() === group.maDoiTuong) return true;
-        }
+        if (groupPartner) return invoiceMatchesPartner(inv, groupPartner);
+        if (group.mst && normalizeMstKey(inv.mst) === group.mst) return true;
         if (group.hint) {
-          return calculateHintPartnerScore(group.hint, inv.tenDoiTuong) >= 75;
+          return calculateHintPartnerScore(group.hint, inv.tenDoiTuong) >= 80;
         }
         return false;
       })
@@ -1198,7 +1517,7 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
 
       usedInvoiceIds.add(inv.id);
       const matchedIds = new Set(matchedCombo.map((r) => r.id));
-      const invPartner = inv.mst ? partnerByMst.get(inv.mst.trim()) : undefined;
+      const invPartner = findCatalogPartnerForInvoice(inv, partnerByMst, partnerByCode);
 
       for (const r of matchedCombo) {
         r.matchTier = 'TIER3_BATCH_CONFIRMED';
@@ -1219,7 +1538,6 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
         r.taxRiskWarning = checkTaxRiskForRow(r.debit, r.counterpartyName, r.description, [inv]);
       }
 
-      // Loại bỏ các dòng đã ghép đợt khỏi nhóm
       for (let idx = remainingRows.length - 1; idx >= 0; idx--) {
         if (matchedIds.has(remainingRows[idx].id)) {
           remainingRows.splice(idx, 1);
@@ -1231,14 +1549,367 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
   return results;
 }
 
+/**
+ * Khi kế toán chọn đúng 1 hóa đơn trong danh sách "Trùng tiền (Có X HĐ cùng số tiền)":
+ * - Chốt khớp 1-1 hóa đơn đó
+ * - Đồng thời điền Mã đối tượng / Tên / MST chuẩn từ danh mục đối tượng
+ * - Loại hóa đơn vừa chốt khỏi danh sách ứng viên trùng tiền của các dòng khác (nếu có)
+ */
+export function selectAmbiguousInvoiceOnRow(
+  rows: ReconciledRow[],
+  rowId: string,
+  chosenInvoice: InvoiceRecord,
+  partners: Partner[]
+): ReconciledRow[] {
+  const partnerByMst = new Map<string, Partner>();
+  const partnerByCode = new Map<string, Partner>();
+  for (const p of partners) {
+    const mstKey = normalizeMstKey(p.mst);
+    if (mstKey) partnerByMst.set(mstKey, p);
+    const codeKey = normalizeMstKey(p.maDoiTuong);
+    if (codeKey) partnerByCode.set(codeKey, p);
+  }
+
+  const matchedPartner = findCatalogPartnerForInvoice(chosenInvoice, partnerByMst, partnerByCode);
+
+  return rows.map((row) => {
+    if (row.id === rowId) {
+      const taxRiskWarning = checkTaxRiskForRow(
+        row.debit,
+        row.counterpartyName,
+        row.description,
+        [chosenInvoice]
+      );
+      return {
+        ...row,
+        matchTier: 'TIER2_EXACT_1_1',
+        matchedInvoices: [chosenInvoice],
+        ambiguousInvoiceCandidates: undefined,
+        suggestedBatchInvoices: undefined,
+        matchNote: `Tầng 2: Đã chọn khớp 1-1 HĐ ${chosenInvoice.soHoaDon} (${chosenInvoice.ngayHoaDon})`,
+        maDoiTuong: matchedPartner ? matchedPartner.maDoiTuong : row.maDoiTuong,
+        tenDoiTuong: matchedPartner ? matchedPartner.tenDoiTuong : chosenInvoice.tenDoiTuong,
+        mstDoiTuong: matchedPartner ? matchedPartner.mst || chosenInvoice.mst : chosenInvoice.mst,
+        diaChiDoiTuong: matchedPartner ? matchedPartner.diaChi : row.diaChiDoiTuong,
+        partnerSource: matchedPartner ? 'MST_INVOICE' : row.partnerSource,
+        needsPartnerReview: false,
+        taxRiskWarning,
+      };
+    }
+
+    // Loại hóa đơn đã chọn khỏi danh sách ứng viên của các dòng trùng tiền khác
+    if (
+      row.matchTier === 'TIER2_AMBIGUOUS_AMOUNT' &&
+      row.ambiguousInvoiceCandidates &&
+      row.ambiguousInvoiceCandidates.some((inv) => inv.id === chosenInvoice.id)
+    ) {
+      const remaining = row.ambiguousInvoiceCandidates.filter(
+        (inv) => inv.id !== chosenInvoice.id
+      );
+      if (remaining.length === 0) {
+        return {
+          ...row,
+          matchTier: 'UNMATCHED',
+          ambiguousInvoiceCandidates: undefined,
+          matchNote: 'Chưa khớp hóa đơn',
+          needsPartnerReview: false,
+        };
+      }
+      return {
+        ...row,
+        ambiguousInvoiceCandidates: remaining,
+        matchNote: `Trùng tiền (Còn ${remaining.length} HĐ cùng số tiền) — Cần chọn đúng HĐ`,
+      };
+    }
+
+    return row;
+  });
+}
+
+export interface PartnerResyncResult {
+  nextRows: ReconciledRow[];
+  syncAction:
+    | 'UNCHANGED'
+    | 'UNLINKED_ONLY'
+    | 'RELINKED_1_1'
+    | 'RELINKED_BATCH_CONFIRMED'
+    | 'RELINKED_BATCH_SUGGESTED';
+  unlinkedInvoiceNos: string[];
+  relinkedInvoiceNos: string[];
+}
+
+/**
+ * Đồng bộ thông minh khi kế toán sửa tay / đổi Mã đối tượng trên bảng:
+ * 1) Nếu dòng đang gắn hóa đơn của MST/đối tượng khác -> tự động gỡ liên kết hóa đơn cũ bị sai.
+ * 2) Tự động quét lại trong danh sách hóa đơn chưa khớp của đúng đối tượng mới chọn xem có
+ *    hóa đơn 1-1, danh sách nhiều số HĐ, hoặc tổ hợp gộp 1-nhiều nào khớp số tiền để nối lại ngay.
+ */
+export function reassignPartnerAndResyncInvoices(
+  rows: ReconciledRow[],
+  rowId: string,
+  newPartner: Partner,
+  allInvoices: InvoiceRecord[],
+  partnerSource: ReconciledRow['partnerSource'] = 'MANUAL'
+): PartnerResyncResult {
+  const targetRow = rows.find((r) => r.id === rowId);
+  if (!targetRow) {
+    return {
+      nextRows: rows,
+      syncAction: 'UNCHANGED',
+      unlinkedInvoiceNos: [],
+      relinkedInvoiceNos: [],
+    };
+  }
+
+  const unlinkedInvoiceNos: string[] = [];
+  let relinkedInvoiceNos: string[] = [];
+  let syncAction: PartnerResyncResult['syncAction'] = 'UNCHANGED';
+
+  const hasMismatchedLinked =
+    targetRow.matchedInvoices.length > 0 &&
+    targetRow.matchedInvoices.some((inv) => !invoiceMatchesPartner(inv, newPartner));
+  const hasMismatchedSuggested =
+    Boolean(targetRow.suggestedBatchInvoices?.length) &&
+    targetRow.suggestedBatchInvoices!.some((inv) => !invoiceMatchesPartner(inv, newPartner));
+  const wasAmbiguous = targetRow.matchTier === 'TIER2_AMBIGUOUS_AMOUNT';
+  const wasUnmatched = targetRow.matchTier === 'UNMATCHED';
+
+  if (hasMismatchedLinked) {
+    for (const inv of targetRow.matchedInvoices) {
+      unlinkedInvoiceNos.push(inv.soHoaDon);
+    }
+  }
+
+  // Thu thập tất cả ID hóa đơn đã được chốt ở các dòng KHÁC
+  const usedByOtherRows = new Set<string>();
+  for (const r of rows) {
+    if (r.id === rowId) continue;
+    for (const inv of r.matchedInvoices) {
+      usedByOtherRows.add(inv.id);
+    }
+  }
+
+  let nextTier = targetRow.matchTier;
+  let nextMatchedInvoices = hasMismatchedLinked ? [] : targetRow.matchedInvoices;
+  let nextSuggestedBatch = hasMismatchedSuggested ? undefined : targetRow.suggestedBatchInvoices;
+  let nextAmbiguousCandidates = wasAmbiguous ? undefined : targetRow.ambiguousInvoiceCandidates;
+  let nextMatchNote = targetRow.matchNote;
+  let nextTaxRiskWarning = hasMismatchedLinked ? undefined : targetRow.taxRiskWarning;
+
+  const shouldRescanInvoices =
+    targetRow.matchTier !== 'TIER1_NON_INVOICE' &&
+    !targetRow.isContractNotInvoice &&
+    (hasMismatchedLinked || hasMismatchedSuggested || wasAmbiguous || wasUnmatched);
+
+  const newlyClaimedIds = new Set<string>();
+
+  if (shouldRescanInvoices) {
+    const isCredit = targetRow.credit > 0;
+    const isDebit = targetRow.debit > 0;
+    const amount = isCredit ? targetRow.credit : targetRow.debit;
+    const targetDirection =
+      isCredit && !isDebit ? 'BAN_RA' : isDebit && !isCredit ? 'MUA_VAO' : null;
+
+    if (targetDirection && amount > 0 && allInvoices.length > 0) {
+      const partnerUnusedInvoices = allInvoices.filter(
+        (inv) =>
+          !usedByOtherRows.has(inv.id) &&
+          inv.loai === targetDirection &&
+          invoiceMatchesPartner(inv, newPartner)
+      );
+
+      let foundMatch = false;
+
+      // 1) Thử khớp danh sách nhiều số HĐ nếu diễn giải có tách >= 2 số HĐ
+      if (
+        targetRow.extractedInvoiceNumbers &&
+        targetRow.extractedInvoiceNumbers.length >= 2 &&
+        partnerUnusedInvoices.length >= 2
+      ) {
+        const picked = pickExactInvoicesForExtractedList(
+          partnerUnusedInvoices,
+          targetRow.extractedInvoiceNumbers,
+          amount
+        );
+        if (picked && picked.length > 0) {
+          nextTier = 'TIER3_BATCH_CONFIRMED';
+          nextMatchedInvoices = picked;
+          nextSuggestedBatch = undefined;
+          nextAmbiguousCandidates = undefined;
+          nextMatchNote = `Tầng 2: Tự động nối lại ${picked.length} HĐ theo MST mới (${picked
+            .map((i) => i.soHoaDon)
+            .join(', ')})`;
+          nextTaxRiskWarning = checkTaxRiskForRow(
+            targetRow.debit,
+            targetRow.counterpartyName,
+            targetRow.description,
+            picked
+          );
+          relinkedInvoiceNos = picked.map((i) => i.soHoaDon);
+          picked.forEach((i) => newlyClaimedIds.add(i.id));
+          syncAction = 'RELINKED_BATCH_CONFIRMED';
+          foundMatch = true;
+        }
+      }
+
+      // 2) Thử khớp 1-1 chính xác theo số tiền trong tập hóa đơn của đúng đối tượng mới chọn
+      if (!foundMatch) {
+        const exactSameAmount = partnerUnusedInvoices.filter(
+          (inv) => Math.abs(inv.tongTien - amount) < 1
+        );
+        if (exactSameAmount.length > 0) {
+          const descUpper = normalizeTextUpper(targetRow.description);
+          const extractedNums = targetRow.extractedInvoiceNumbers || [];
+          const ranked = exactSameAmount
+            .map((inv) => {
+              const invNoScore = descriptionContainsInvoiceNo(
+                descUpper,
+                extractedNums,
+                inv.soHoaDon
+              )
+                ? 100
+                : 0;
+              const dateScore = scoreInvoiceDateProximity(
+                inv.ngayTimestamp,
+                targetRow.dateTimestamp
+              );
+              return { inv, score: invNoScore + dateScore };
+            })
+            .sort((a, b) => b.score - a.score);
+
+          const best = ranked[0].inv;
+          nextTier = 'TIER2_EXACT_1_1';
+          nextMatchedInvoices = [best];
+          nextSuggestedBatch = undefined;
+          nextAmbiguousCandidates = undefined;
+          nextMatchNote = `Tầng 2: Tự động nối lại HĐ ${best.soHoaDon} (${best.ngayHoaDon}) theo MST đã chọn`;
+          nextTaxRiskWarning = checkTaxRiskForRow(
+            targetRow.debit,
+            targetRow.counterpartyName,
+            targetRow.description,
+            [best]
+          );
+          relinkedInvoiceNos = [best.soHoaDon];
+          newlyClaimedIds.add(best.id);
+          syncAction = 'RELINKED_1_1';
+          foundMatch = true;
+        }
+      }
+
+      // 3) Thử tìm tổ hợp hóa đơn 1-nhiều (Subset Sum) của đúng đối tượng mới chọn
+      if (!foundMatch) {
+        const eligibleByDate = partnerUnusedInvoices.filter(
+          (inv) =>
+            inv.ngayTimestamp === 0 ||
+            targetRow.dateTimestamp === 0 ||
+            inv.ngayTimestamp <= targetRow.dateTimestamp
+        );
+        const subset = findSubsetSumSafe(eligibleByDate, amount);
+        if (subset && subset.length >= 2) {
+          nextTier = 'TIER3_BATCH_SUGGESTED';
+          nextMatchedInvoices = [];
+          nextSuggestedBatch = subset;
+          nextAmbiguousCandidates = undefined;
+          nextMatchNote = `Tầng 3: Tự động gợi ý gộp ${subset.length} HĐ của ${
+            newPartner.maDoiTuong
+          } (${subset.map((i) => i.soHoaDon).join(', ')})`;
+          nextTaxRiskWarning = undefined;
+          relinkedInvoiceNos = subset.map((i) => i.soHoaDon);
+          syncAction = 'RELINKED_BATCH_SUGGESTED';
+          foundMatch = true;
+        }
+      }
+
+      if (!foundMatch && (hasMismatchedLinked || hasMismatchedSuggested || wasAmbiguous)) {
+        nextTier = 'UNMATCHED';
+        nextMatchedInvoices = [];
+        nextSuggestedBatch = undefined;
+        nextAmbiguousCandidates = undefined;
+        nextMatchNote = hasMismatchedLinked
+          ? 'Đã gỡ HĐ lệch MST — Chưa tìm thấy HĐ khớp của đối tượng mới'
+          : 'Chưa khớp hóa đơn';
+        nextTaxRiskWarning = undefined;
+        syncAction = hasMismatchedLinked ? 'UNLINKED_ONLY' : 'UNCHANGED';
+      }
+    } else if (hasMismatchedLinked || hasMismatchedSuggested || wasAmbiguous) {
+      nextTier = 'UNMATCHED';
+      nextMatchedInvoices = [];
+      nextSuggestedBatch = undefined;
+      nextAmbiguousCandidates = undefined;
+      nextMatchNote = hasMismatchedLinked
+        ? 'Đã gỡ HĐ lệch MST — Chưa tìm thấy HĐ khớp của đối tượng mới'
+        : 'Chưa khớp hóa đơn';
+      nextTaxRiskWarning = undefined;
+      syncAction = hasMismatchedLinked ? 'UNLINKED_ONLY' : 'UNCHANGED';
+    }
+  }
+
+  const nextRows = rows.map((r) => {
+    if (r.id === rowId) {
+      return {
+        ...r,
+        maDoiTuong: newPartner.maDoiTuong,
+        tenDoiTuong: newPartner.tenDoiTuong,
+        mstDoiTuong: newPartner.mst || '',
+        diaChiDoiTuong: newPartner.diaChi,
+        partnerSource,
+        needsPartnerReview: false,
+        matchTier: nextTier,
+        matchedInvoices: nextMatchedInvoices,
+        suggestedBatchInvoices: nextSuggestedBatch,
+        ambiguousInvoiceCandidates: nextAmbiguousCandidates,
+        matchNote: nextMatchNote,
+        taxRiskWarning: nextTaxRiskWarning,
+      };
+    }
+
+    // Nếu hóa đơn vừa được nối lại từng nằm trong danh sách trùng tiền của dòng khác -> loại ra để tránh trùng
+    if (
+      newlyClaimedIds.size > 0 &&
+      r.matchTier === 'TIER2_AMBIGUOUS_AMOUNT' &&
+      r.ambiguousInvoiceCandidates &&
+      r.ambiguousInvoiceCandidates.some((inv) => newlyClaimedIds.has(inv.id))
+    ) {
+      const remaining = r.ambiguousInvoiceCandidates.filter((inv) => !newlyClaimedIds.has(inv.id));
+      if (remaining.length === 0) {
+        return {
+          ...r,
+          matchTier: 'UNMATCHED' as const,
+          ambiguousInvoiceCandidates: undefined,
+          matchNote: 'Chưa khớp hóa đơn',
+          needsPartnerReview: false,
+        };
+      }
+      return {
+        ...r,
+        ambiguousInvoiceCandidates: remaining,
+        matchNote: `Trùng tiền (Còn ${remaining.length} HĐ cùng số tiền) — Cần chọn đúng HĐ`,
+      };
+    }
+
+    return r;
+  });
+
+  return {
+    nextRows,
+    syncAction,
+    unlinkedInvoiceNos,
+    relinkedInvoiceNos,
+  };
+}
+
 export function confirmBatchMatchOnRow(
   rows: ReconciledRow[],
   rowId: string,
   partners: Partner[]
 ): ReconciledRow[] {
   const partnerByMst = new Map<string, Partner>();
+  const partnerByCode = new Map<string, Partner>();
   for (const p of partners) {
-    if (p.mst) partnerByMst.set(p.mst.trim(), p);
+    const mstKey = normalizeMstKey(p.mst);
+    if (mstKey) partnerByMst.set(mstKey, p);
+    const codeKey = normalizeMstKey(p.maDoiTuong);
+    if (codeKey) partnerByCode.set(codeKey, p);
   }
 
   return rows.map((row) => {
@@ -1256,8 +1927,11 @@ export function confirmBatchMatchOnRow(
     let partnerSource = row.partnerSource;
     let needsPartnerReview = row.needsPartnerReview;
 
-    if (mst && (!maDoiTuong || partnerSource === 'FUZZY_NAME' || partnerSource === 'HINT_NAME_AUTO')) {
-      const p = partnerByMst.get(mst.trim());
+    if (
+      mst &&
+      (!maDoiTuong || partnerSource === 'FUZZY_NAME' || partnerSource === 'HINT_NAME_AUTO')
+    ) {
+      const p = findCatalogPartnerForInvoice(confirmed[0], partnerByMst, partnerByCode);
       if (p) {
         maDoiTuong = p.maDoiTuong;
         tenDoiTuong = p.tenDoiTuong;
