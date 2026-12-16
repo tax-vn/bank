@@ -409,11 +409,17 @@ service cloud.firestore {
         && isAllowedMember()
         && canAccessCompanyData(existing());
 
-      // Pillar 8 Secure List: enforces row-level isolation directly in rules.
-      // Admin passes via isAdmin(); Member queries MUST filter by createdBy == email OR sharedWith array-contains email.
+      // Pillar 8 Secure List: enforces row-level isolation directly in rules using
+      // canonical query-verifiable predicates (`resource.data.createdBy == authEmail()`
+      // and `authEmail() in resource.data.sharedWith`) so Firestore's static query
+      // planner approves member filtered queries while rejecting unfiltered scans.
       allow list: if isVerifiedUser()
         && isAllowedMember()
-        && canAccessCompanyData(existing());
+        && (
+          isAdmin()
+          || resource.data.createdBy == authEmail()
+          || authEmail() in resource.data.sharedWith
+        );
 
       allow create: if isVerifiedUser()
         && isValidId(companyId)
