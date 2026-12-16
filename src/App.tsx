@@ -47,6 +47,7 @@ import {
   computeValidationSummary,
   confirmBatchMatchOnRow,
   DEFAULT_KEYWORD_CONFIGS,
+  dismissAmbiguousInvoiceOnRow,
   extractBulkRuleCandidates,
   loadTier1KeywordConfigs,
   reassignPartnerAndResyncInvoices,
@@ -544,6 +545,10 @@ export default function App() {
 
   const handleSelectAmbiguousInvoice = (rowId: string, invoice: InvoiceRecord) => {
     setReconciledRows((prev) => selectAmbiguousInvoiceOnRow(prev, rowId, invoice, partners));
+  };
+
+  const handleDismissAmbiguousInvoice = (rowId: string) => {
+    setReconciledRows((prev) => dismissAmbiguousInvoiceOnRow(prev, rowId));
   };
 
   const handleAssignPartnerToRow = async (params: {
@@ -1184,6 +1189,7 @@ export default function App() {
             onUpdateRow={handleUpdateRow}
             onConfirmBatchMatch={handleConfirmBatchMatch}
             onSelectAmbiguousInvoice={handleSelectAmbiguousInvoice}
+            onDismissAmbiguousInvoice={handleDismissAmbiguousInvoice}
             onAssignPartnerToRow={handleAssignPartnerToRow}
             onCreateNewPartnerForRow={handleCreateNewPartnerForRow}
             onApplyPartnerToSimilarRows={handleApplyPartnerToSimilarRows}

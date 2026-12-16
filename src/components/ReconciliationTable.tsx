@@ -59,6 +59,7 @@ interface ReconciliationTableProps {
   onUpdateRow: (rowId: string, patch: Partial<ReconciledRow>) => void;
   onConfirmBatchMatch: (rowId: string) => void;
   onSelectAmbiguousInvoice: (rowId: string, invoice: InvoiceRecord) => void;
+  onDismissAmbiguousInvoice: (rowId: string) => void;
   onAssignPartnerToRow: (params: {
     rowId: string;
     partner: Partner;
@@ -111,6 +112,7 @@ export function ReconciliationTable({
   onUpdateRow,
   onConfirmBatchMatch,
   onSelectAmbiguousInvoice,
+  onDismissAmbiguousInvoice,
   onAssignPartnerToRow,
   onCreateNewPartnerForRow,
   onApplyPartnerToSimilarRows,
@@ -1086,8 +1088,9 @@ export function ReconciliationTable({
                               <div className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-amber-900 bg-amber-100 border border-amber-300 rounded">
                                 <AlertTriangle className="w-3 h-3 text-amber-700 shrink-0" />
                                 <span>
-                                  Trùng tiền (Có {row.ambiguousInvoiceCandidates.length} HĐ cùng số
-                                  tiền)
+                                  {row.ambiguousInvoiceCandidates.length === 1
+                                    ? 'Trùng tiền · Cần xác nhận (1 HĐ)'
+                                    : `Trùng tiền (Có ${row.ambiguousInvoiceCandidates.length} HĐ cùng số tiền)`}
                                 </span>
                               </div>
                               <div className="text-[11px] text-slate-600 leading-snug">
@@ -1098,7 +1101,9 @@ export function ReconciliationTable({
                                 onClick={() => setAmbiguousPickerRowId(row.id)}
                                 className="inline-flex items-center gap-1 h-6 px-2.5 text-[11px] font-semibold text-amber-950 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded transition-colors"
                               >
-                                Chọn đúng HĐ ({row.ambiguousInvoiceCandidates.length})
+                                {row.ambiguousInvoiceCandidates.length === 1
+                                  ? 'Xem & chọn HĐ (1)'
+                                  : `Chọn đúng HĐ (${row.ambiguousInvoiceCandidates.length})`}
                               </button>
                             </div>
                           )}
@@ -1750,10 +1755,21 @@ export function ReconciliationTable({
                 })}
               </div>
 
-              <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between text-xs">
-                <span className="text-slate-500">
-                  Hoặc đóng hộp thoại để gán trực tiếp Mã đối tượng trên bảng.
-                </span>
+              <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDismissAmbiguousInvoice(ambiguousPickerRow.id);
+                    setAmbiguousPickerRowId(null);
+                    setToast(
+                      `Đã chuyển dòng #${ambiguousPickerRow.rowIndex} sang trạng thái Chưa khớp hóa đơn.`
+                    );
+                    setTimeout(() => setToast(''), 4000);
+                  }}
+                  className="h-8 px-3 font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors"
+                >
+                  Không phải HĐ nào (Chuyển Chưa khớp)
+                </button>
                 <button
                   type="button"
                   onClick={() => setAmbiguousPickerRowId(null)}

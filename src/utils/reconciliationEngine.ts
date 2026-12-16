@@ -318,11 +318,17 @@ function descriptionContainsInvoiceNo(
 ): boolean {
   const normInv = normalizeInvoiceNo(invoiceNo);
   if (!normInv) return false;
-  if (extractedInvoiceNumbers.includes(normInv)) return true;
+  // Nếu sao kê đã tách rõ danh sách số HĐ sau cụm HD/HOA DON/INVOICE,
+  // chỉ đối chiếu trong đúng danh sách đó để tránh khớp nhầm ngày/tháng/năm trong diễn giải.
+  if (extractedInvoiceNumbers.length > 0) {
+    return extractedInvoiceNumbers.includes(normInv);
+  }
 
+  // Trường hợp sao kê ghi số HĐ trần không kèm tiền tố HD: yêu cầu >= 4 ký tự và không phải năm (2020-2035)
+  if (/^20[2-3]\d$/.test(normInv)) return false;
   const cleanInv = invoiceNo.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-  if (cleanInv.length >= 3 && descUpper.includes(cleanInv)) return true;
-  if (normInv.length >= 2) {
+  if (cleanInv.length >= 4 && descUpper.includes(cleanInv)) return true;
+  if (normInv.length >= 4) {
     const re = new RegExp(`(^|[^0-9])0*${normInv}([^0-9]|$)`);
     if (re.test(descUpper)) return true;
   }
@@ -931,10 +937,89 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
   };
 
   /**
-   * Tính điểm xác thực danh tính & ngày cho từng hóa đơn ứng viên cùng số tiền (Pha 2):
-   * - +100 điểm: Trùng Số hóa đơn đã tách (`SoHD_ChuanHoa`) VÀ không mâu thuẫn đối tượng
-   * - +80 điểm: MST hoặc tên đối tượng trên hóa đơn khớp với `prePartner` / `candidatePartners` (hoặc khớp tên trực tiếp >= 80%)
-   * - +20 điểm: Ngày hóa đơn gần nhất và <= ngày giao dịch sao kê
+   * Kiểm tra xem một hóa đơn có mâu thuẫn với tín hiệu đối tác rõ ràng trên sao kê hay không
+   * (áp dụng kể cả khi đối tác đó chưa được tạo trong danh mục `partners`).
+   */
+  const hasPartnerContradiction = (
+    inv: InvoiceRecord,
+    row: ParsedStatementRow,
+    extracted: ExtractedStatementInfo,
+    preId: PreIdentifyPartnerResult
+  ): {
+    contradicts: boolean;
+    matchesPrePartner: boolean;
+    matchesAnyCandidate: boolean;
+    bestDirectNameScore: number;
+  } => {
+    const matchesPrePartner = Boolean(
+      preId.prePartner && invoiceMatchesPartner(inv, preId.prePartner)
+    );
+    const matchesAnyCandidate =
+      matchesPrePartner || preId.candidates.some((c) => invoiceMatchesPartner(inv, c));
+
+    const hintTrim = extracted.counterpartyHint.trim();
+    const bankNameTrim = row.counterpartyName.trim();
+
+    const directHintScore = hintTrim ? calculateHintPartnerScore(hintTrim, inv.tenDoiTuong) : 0;
+    const directBankNameScore = bankNameTrim
+      ? Math.max(
+          calculateCompanyMatchScore(bankNameTrim, inv.tenDoiTuong),
+          calculateHintPartnerScore(bankNameTrim, inv.tenDoiTuong)
+        )
+      : 0;
+    const directDescScore = calculateCompanyMatchScore(
+      `${bankNameTrim} ${extracted.cleanedDescription}`,
+      inv.tenDoiTuong
+    );
+    const bestDirectNameScore = Math.max(directHintScore, directBankNameScore, directDescScore);
+
+    // 1. Nếu Pha 1 đã khóa cứng prePartner mức HIGH -> bắt buộc khớp đúng đối tượng đó
+    if (preId.confidence === 'HIGH' && preId.prePartner) {
+      return {
+        contradicts: !matchesPrePartner,
+        matchesPrePartner,
+        matchesAnyCandidate,
+        bestDirectNameScore,
+      };
+    }
+
+    // 2. Nếu diễn giải đã nêu rõ tên đối tác (counterpartyHint >= 2 ký tự hoặc cột tên đối ứng >= 4 ký tự)
+    //    -> chặn tuyệt đối mọi hóa đơn thuộc đơn vị khác hoàn toàn không khớp tên (VD: SON VIET vs KASPER)
+    if (hintTrim.length >= 2 || bankNameTrim.length >= 4) {
+      const explicitSignalScore = Math.max(directHintScore, directBankNameScore);
+      const compatible = matchesAnyCandidate || explicitSignalScore >= 50;
+      return {
+        contradicts: !compatible,
+        matchesPrePartner,
+        matchesAnyCandidate,
+        bestDirectNameScore,
+      };
+    }
+
+    // 3. Nếu Pha 1 đã xác định nhóm ứng viên MEDIUM từ diễn giải -> không ghép sang đơn vị hoàn toàn khác
+    if (preId.confidence === 'MEDIUM') {
+      const compatible = matchesAnyCandidate || bestDirectNameScore >= 50;
+      return {
+        contradicts: !compatible,
+        matchesPrePartner,
+        matchesAnyCandidate,
+        bestDirectNameScore,
+      };
+    }
+
+    return {
+      contradicts: false,
+      matchesPrePartner,
+      matchesAnyCandidate,
+      bestDirectNameScore,
+    };
+  };
+
+  /**
+   * Đánh giá ứng viên hóa đơn đơn lẻ (Pha 2B) qua 3 CỔNG CHẶN BẮT BUỘC + chấm điểm định danh:
+   * - Cổng 1 (Mâu thuẫn đối tác): Chặn tuyệt đối nếu hóa đơn lệch đối tác đã nêu rõ trên sao kê.
+   * - Cổng 2 (Mâu thuẫn số hóa đơn): Nếu sao kê đã ghi rõ số HĐ (VD: HD 25), chặn tuyệt đối HĐ khác số (VD: HĐ 9).
+   * - Cổng 3 (Ngày hóa đơn sau ngày GD): Chỉ cho phép HĐ phát hành sau ngày sao kê khi đã xác thực đúng đối tác hoặc số HĐ.
    */
   const scoreSingleInvoiceCandidate = (
     inv: InvoiceRecord,
@@ -944,60 +1029,89 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
     preId: PreIdentifyPartnerResult
   ): {
     inv: InvoiceRecord;
+    allowed: boolean;
     identityScore: number;
     dateScore: number;
     totalScore: number;
     hasInvNoMatch: boolean;
     matchesPartner: boolean;
   } => {
-    let identityScore = 0;
-
-    const matchesPrePartner = Boolean(
-      preId.prePartner && invoiceMatchesPartner(inv, preId.prePartner)
-    );
-    const matchesAnyCandidate =
-      matchesPrePartner || preId.candidates.some((c) => invoiceMatchesPartner(inv, c));
-
-    const directHintScore = extracted.counterpartyHint
-      ? calculateHintPartnerScore(extracted.counterpartyHint, inv.tenDoiTuong)
-      : 0;
-    const directDescScore = calculateCompanyMatchScore(
-      `${row.counterpartyName} ${extracted.cleanedDescription}`,
-      inv.tenDoiTuong
-    );
-    const bestDirectNameScore = Math.max(directHintScore, directDescScore);
-
-    // Kiểm tra mâu thuẫn đối tượng: nếu HIGH thì đã bị lọc ở ngoài, kiểm tra thêm cho MEDIUM
-    const hasPartnerConflict =
-      preId.confidence === 'HIGH' && Boolean(preId.prePartner) && !matchesPrePartner;
-
+    const partnerCheck = hasPartnerContradiction(inv, row, extracted, preId);
+    const hasExplicitInvoiceNumbers =
+      !extracted.isContractNotInvoice && extracted.invoiceNumbers.length > 0;
     const hasInvNoMatch =
-      !hasPartnerConflict &&
+      !partnerCheck.contradicts &&
       descriptionContainsInvoiceNo(descUpper, extracted.invoiceNumbers, inv.soHoaDon);
 
+    // CỔNG 1: Chặn tuyệt đối nếu mâu thuẫn đối tác
+    if (partnerCheck.contradicts) {
+      return {
+        inv,
+        allowed: false,
+        identityScore: 0,
+        dateScore: 0,
+        totalScore: -999,
+        hasInvNoMatch: false,
+        matchesPartner: false,
+      };
+    }
+
+    // CỔNG 2: Chặn tuyệt đối nếu sao kê ghi rõ số HĐ nhưng hóa đơn ứng viên khác số HĐ
+    if (hasExplicitInvoiceNumbers && !hasInvNoMatch) {
+      return {
+        inv,
+        allowed: false,
+        identityScore: 0,
+        dateScore: 0,
+        totalScore: -999,
+        hasInvNoMatch: false,
+        matchesPartner: false,
+      };
+    }
+
+    let identityScore = 0;
     if (hasInvNoMatch) {
       identityScore += 100;
     }
 
-    if (matchesAnyCandidate) {
+    const matchesPartner =
+      partnerCheck.matchesAnyCandidate || partnerCheck.bestDirectNameScore >= 80;
+
+    if (partnerCheck.matchesAnyCandidate) {
       identityScore += 80;
-    } else if (bestDirectNameScore >= 80) {
+    } else if (partnerCheck.bestDirectNameScore >= 80) {
       identityScore += 80;
-    } else if (bestDirectNameScore >= 65) {
-      identityScore += Math.round((bestDirectNameScore / 100) * 80); // 52..63
-    } else if (bestDirectNameScore >= 40) {
-      identityScore += Math.round((bestDirectNameScore / 100) * 50); // 20..39 (< 50)
+    } else if (partnerCheck.bestDirectNameScore >= 65) {
+      identityScore += Math.round((partnerCheck.bestDirectNameScore / 100) * 80); // 52..63
+    } else if (partnerCheck.bestDirectNameScore >= 40) {
+      identityScore += Math.round((partnerCheck.bestDirectNameScore / 100) * 50); // 20..39 (< 50)
+    }
+
+    // CỔNG 3: Chặn hóa đơn phát hành sau ngày giao dịch nếu chưa xác thực đúng đối tác hoặc đúng số HĐ
+    const isPostDatedInvoice =
+      inv.ngayTimestamp > 0 && row.dateTimestamp > 0 && inv.ngayTimestamp > row.dateTimestamp;
+    if (isPostDatedInvoice && !matchesPartner && !hasInvNoMatch) {
+      return {
+        inv,
+        allowed: false,
+        identityScore,
+        dateScore: -15,
+        totalScore: -999,
+        hasInvNoMatch,
+        matchesPartner,
+      };
     }
 
     const dateScore = scoreInvoiceDateProximity(inv.ngayTimestamp, row.dateTimestamp);
 
     return {
       inv,
+      allowed: true,
       identityScore,
       dateScore,
       totalScore: identityScore + dateScore,
       hasInvNoMatch,
-      matchesPartner: matchesAnyCandidate || bestDirectNameScore >= 80,
+      matchesPartner,
     };
   };
 
@@ -1148,21 +1262,17 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
       let bestMultiScore = -1;
 
       for (const group of groupsByEntity.values()) {
+        // Cổng 1: Chặn tuyệt đối nếu nhóm hóa đơn mâu thuẫn với đối tác đã nêu rõ trên sao kê
+        const groupPartnerCheck = hasPartnerContradiction(group[0], row, extracted, preId);
+        if (groupPartnerCheck.contradicts) continue;
+
         const picked = pickExactInvoicesForExtractedList(group, extracted.invoiceNumbers, amount);
         if (!picked || picked.length === 0) continue;
 
-        const matchesPre = Boolean(
-          preId.prePartner && invoiceMatchesPartner(picked[0], preId.prePartner)
-        );
-        const matchesCand =
-          matchesPre || preId.candidates.some((c) => invoiceMatchesPartner(picked[0], c));
-        const hintScore = extracted.counterpartyHint
-          ? calculateHintPartnerScore(extracted.counterpartyHint, picked[0].tenDoiTuong)
-          : calculateCompanyMatchScore(
-              `${row.counterpartyName} ${extracted.cleanedDescription}`,
-              picked[0].tenDoiTuong
-            );
-        const totalScore = (matchesCand ? 80 : 0) + hintScore + picked.length * 10;
+        const totalScore =
+          (groupPartnerCheck.matchesAnyCandidate ? 80 : 0) +
+          groupPartnerCheck.bestDirectNameScore +
+          picked.length * 10;
         if (totalScore > bestMultiScore) {
           bestMultiScore = totalScore;
           bestMultiMatch = picked;
@@ -1200,7 +1310,7 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
       }
     }
 
-    // ---------- Pha 2B: Khớp 1-1 có ràng buộc đối tượng + Chống trùng tiền mơ hồ ----------
+    // ---------- Pha 2B: Khớp 1-1 qua 3 Cổng Chặn + Không bao giờ khớp mù theo số tiền ----------
     let matchedInv: InvoiceRecord | null = null;
     let ambiguousCandidates: InvoiceRecord[] | null = null;
 
@@ -1220,8 +1330,10 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
       }
 
       if (candidatePool.length > 0) {
+        // Lọc qua cả 3 Cổng Chặn (Đối tác, Số HĐ, Ngày HĐ) — loại bỏ hoàn toàn các ứng viên mâu thuẫn
         const scored = candidatePool
           .map((inv) => scoreSingleInvoiceCandidate(inv, row, extracted, descUpper, preId))
+          .filter((item) => item.allowed)
           .sort((a, b) => {
             if (b.totalScore !== a.totalScore) return b.totalScore - a.totalScore;
             if (b.identityScore !== a.identityScore) return b.identityScore - a.identityScore;
@@ -1230,31 +1342,32 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
 
         if (scored.length === 1) {
           const only = scored[0];
-          // Bảo vệ: nếu sao kê có tên đối tác MEDIUM (khớp 1 nhóm ứng viên trong danh mục),
-          // không tự động gán vào hóa đơn duy nhất của một đối tượng hoàn toàn khác không hề khớp tên hay số HĐ.
-          const conflictsMediumHint =
-            preId.confidence === 'MEDIUM' && !only.hasInvNoMatch && only.identityScore < 40;
-          if (!conflictsMediumHint) {
+          // CHỐNG KHỚP MÙ THEO SỐ TIỀN: Chỉ tự động chốt 1-1 khi có bằng chứng định danh đủ mạnh
+          // (khớp đối tác hoặc khớp số hóa đơn => identityScore >= 50).
+          // Nếu sao kê chung chung chỉ trùng số tiền (identityScore < 50) -> chuyển sang Cần xác nhận!
+          if (only.identityScore >= 50) {
             matchedInv = only.inv;
+          } else {
+            ambiguousCandidates = [only.inv];
           }
-        } else {
+        } else if (scored.length >= 2) {
           const distinctEntityKeys = new Set(scored.map((s) => getInvoiceEntityKey(s.inv)));
           const best = scored[0];
           const bestDiffEntity = scored.find(
             (s) => getInvoiceEntityKey(s.inv) !== getInvoiceEntityKey(best.inv)
           );
 
-          // Kiểm tra trùng tiền mơ hồ giữa >= 2 đối tượng khác nhau:
-          // - Điểm xác thực danh tính < 50 (không ghi số HĐ và không rõ tên đối tác), HOẶC
-          // - 2 đối tượng khác nhau ngang điểm danh tính (chênh < 15 điểm) mà không có số HĐ xác nhận.
-          const isAmbiguousTie =
-            distinctEntityKeys.size >= 2 &&
-            (best.identityScore < 50 ||
-              (bestDiffEntity !== undefined &&
-                !best.hasInvNoMatch &&
-                Math.abs(best.identityScore - bestDiffEntity.identityScore) < 15));
+          // Chuyển sang Cần chọn khi:
+          // - Không có ứng viên nào đủ điểm định danh (< 50: chỉ trùng số tiền), HOẶC
+          // - >= 2 đối tượng khác nhau ngang điểm định danh (chênh < 15 điểm) mà không có số HĐ xác nhận.
+          const needsManualSelection =
+            best.identityScore < 50 ||
+            (distinctEntityKeys.size >= 2 &&
+              bestDiffEntity !== undefined &&
+              !best.hasInvNoMatch &&
+              Math.abs(best.identityScore - bestDiffEntity.identityScore) < 15);
 
-          if (isAmbiguousTie) {
+          if (needsManualSelection) {
             ambiguousCandidates = scored.map((s) => s.inv);
           } else {
             matchedInv = best.inv;
@@ -1263,7 +1376,7 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
       }
     }
 
-    // Kết quả 1: Khớp 1-1 chuẩn (không mâu thuẫn đối tượng)
+    // Kết quả 1: Khớp 1-1 chuẩn (đã vượt 3 cổng chặn và có bằng chứng định danh rõ ràng)
     if (matchedInv) {
       usedInvoiceIds.add(matchedInv.id);
       const partnerRes = finalizePartnerForRow(row, preId, baseAccounts, [matchedInv]);
@@ -1293,8 +1406,8 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
       continue;
     }
 
-    // Kết quả 2: Trùng tiền nhưng mơ hồ giữa nhiều hóa đơn của các đối tượng khác nhau
-    if (ambiguousCandidates && ambiguousCandidates.length >= 2) {
+    // Kết quả 2: Trùng tiền nhưng thiếu thông tin định danh (1 HĐ hoặc nhiều HĐ) — chờ kế toán xác nhận
+    if (ambiguousCandidates && ambiguousCandidates.length >= 1) {
       const candidatePartnersMap = new Map<string, Partner>();
       for (const inv of ambiguousCandidates) {
         const p = findCatalogPartnerForInvoice(inv, partnerByMst, partnerByCode);
@@ -1304,13 +1417,18 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
         candidatePartnersMap.set(p.id, p);
       }
 
+      const ambiguousNote =
+        ambiguousCandidates.length === 1
+          ? 'Trùng tiền (1 HĐ cùng số tiền, thiếu định danh) — Cần xác nhận'
+          : `Trùng tiền (Có ${ambiguousCandidates.length} HĐ cùng số tiền) — Cần chọn đúng HĐ`;
+
       results[index] = {
         id: generateId(),
         ...row,
         matchTier: 'TIER2_AMBIGUOUS_AMOUNT',
         matchedInvoices: [],
         ambiguousInvoiceCandidates: ambiguousCandidates,
-        matchNote: `Trùng tiền (Có ${ambiguousCandidates.length} HĐ cùng số tiền) — Cần chọn đúng HĐ`,
+        matchNote: ambiguousNote,
         counterpartyHint: extracted.counterpartyHint || undefined,
         extractedInvoiceNumbers:
           extracted.invoiceNumbers.length > 0 ? extracted.invoiceNumbers : undefined,
@@ -1362,6 +1480,8 @@ export function runReconciliationEngine(params: RunReconciliationParams): Reconc
   // Luôn khóa chặt theo đối tượng đã nhận diện (không bao giờ gộp hóa đơn của MST khác)
   for (const row of results) {
     if (row.matchTier !== 'UNMATCHED' || row.isContractNotInvoice) continue;
+    // Nếu diễn giải đã ghi rõ 1 số HĐ cụ thể (VD: HD 25), không gợi ý gộp nhiều HĐ khác số
+    if (row.extractedInvoiceNumbers && row.extractedInvoiceNumbers.length === 1) continue;
     const isCredit = row.credit > 0;
     const isDebit = row.debit > 0;
     const amount = isCredit ? row.credit : row.debit;
@@ -1618,11 +1738,36 @@ export function selectAmbiguousInvoiceOnRow(
       return {
         ...row,
         ambiguousInvoiceCandidates: remaining,
-        matchNote: `Trùng tiền (Còn ${remaining.length} HĐ cùng số tiền) — Cần chọn đúng HĐ`,
+        matchNote:
+          remaining.length === 1
+            ? 'Trùng tiền (Còn 1 HĐ cùng số tiền, thiếu định danh) — Cần xác nhận'
+            : `Trùng tiền (Còn ${remaining.length} HĐ cùng số tiền) — Cần chọn đúng HĐ`,
       };
     }
 
     return row;
+  });
+}
+
+/**
+ * Khi kế toán xác nhận dòng trùng tiền không thuộc bất kỳ hóa đơn gợi ý nào -> chuyển về Chưa khớp hóa đơn.
+ */
+export function dismissAmbiguousInvoiceOnRow(
+  rows: ReconciledRow[],
+  rowId: string
+): ReconciledRow[] {
+  return rows.map((row) => {
+    if (row.id !== rowId || row.matchTier !== 'TIER2_AMBIGUOUS_AMOUNT') {
+      return row;
+    }
+    return {
+      ...row,
+      matchTier: 'UNMATCHED',
+      matchedInvoices: [],
+      ambiguousInvoiceCandidates: undefined,
+      matchNote: 'Chưa khớp hóa đơn (Đã bỏ qua gợi ý trùng tiền)',
+      needsPartnerReview: false,
+    };
   });
 }
 
@@ -1754,12 +1899,18 @@ export function reassignPartnerAndResyncInvoices(
 
       // 2) Thử khớp 1-1 chính xác theo số tiền trong tập hóa đơn của đúng đối tượng mới chọn
       if (!foundMatch) {
-        const exactSameAmount = partnerUnusedInvoices.filter(
+        const descUpper = normalizeTextUpper(targetRow.description);
+        const extractedNums = targetRow.extractedInvoiceNumbers || [];
+        let exactSameAmount = partnerUnusedInvoices.filter(
           (inv) => Math.abs(inv.tongTien - amount) < 1
         );
+        // Cổng 2: Nếu diễn giải đã ghi rõ số HĐ (VD: HD 25), chỉ nối lại hóa đơn trùng đúng số HĐ đó
+        if (extractedNums.length > 0) {
+          exactSameAmount = exactSameAmount.filter((inv) =>
+            descriptionContainsInvoiceNo(descUpper, extractedNums, inv.soHoaDon)
+          );
+        }
         if (exactSameAmount.length > 0) {
-          const descUpper = normalizeTextUpper(targetRow.description);
-          const extractedNums = targetRow.extractedInvoiceNumbers || [];
           const ranked = exactSameAmount
             .map((inv) => {
               const invNoScore = descriptionContainsInvoiceNo(
