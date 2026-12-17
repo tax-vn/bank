@@ -54,6 +54,9 @@ export function mapBankAccountDoc(
   if (typeof data.soTiepTheoPhieuChi === 'number' && data.soTiepTheoPhieuChi >= 1) {
     acc.soTiepTheoPhieuChi = Math.trunc(data.soTiepTheoPhieuChi);
   }
+  if (typeof data.soTiepTheoChuyenNoiBo === 'number' && data.soTiepTheoChuyenNoiBo >= 1) {
+    acc.soTiepTheoChuyenNoiBo = Math.trunc(data.soTiepTheoChuyenNoiBo);
+  }
   if (data.columnMappingConfig && typeof data.columnMappingConfig === 'object') {
     acc.columnMappingConfig = data.columnMappingConfig as ColumnMappingConfig;
   }
@@ -150,6 +153,12 @@ export const cloudBankAccountRepo: IBankAccountRepo = {
     if (input.soTiepTheoPhieuChi !== undefined) {
       payload.soTiepTheoPhieuChi = Math.max(1, Math.trunc(Number(input.soTiepTheoPhieuChi) || 1));
     }
+    if (input.soTiepTheoChuyenNoiBo !== undefined) {
+      payload.soTiepTheoChuyenNoiBo = Math.max(
+        1,
+        Math.trunc(Number(input.soTiepTheoChuyenNoiBo) || 1)
+      );
+    }
     if (cleanMapping) {
       payload.columnMappingConfig = cleanMapping;
     }
@@ -174,6 +183,9 @@ export const cloudBankAccountRepo: IBankAccountRepo = {
           : {}),
         ...(payload.soTiepTheoPhieuChi !== undefined
           ? { soTiepTheoPhieuChi: payload.soTiepTheoPhieuChi as number }
+          : {}),
+        ...(payload.soTiepTheoChuyenNoiBo !== undefined
+          ? { soTiepTheoChuyenNoiBo: payload.soTiepTheoChuyenNoiBo as number }
           : {}),
         phuongThucThanhToanMacDinh: payload.phuongThucThanhToanMacDinh as string,
         columnMappingConfig: cleanMapping,
@@ -254,6 +266,12 @@ export const cloudBankAccountRepo: IBankAccountRepo = {
         Math.trunc(Number(patch.soTiepTheoPhieuChi) || 1)
       );
     }
+    if (patch.soTiepTheoChuyenNoiBo !== undefined) {
+      updatePayload.soTiepTheoChuyenNoiBo = Math.max(
+        1,
+        Math.trunc(Number(patch.soTiepTheoChuyenNoiBo) || 1)
+      );
+    }
     const cleanMapping =
       patch.columnMappingConfig !== undefined
         ? sanitizeColumnMappingConfig(patch.columnMappingConfig)
@@ -280,6 +298,9 @@ export const cloudBankAccountRepo: IBankAccountRepo = {
           : {}),
         ...(updatePayload.soTiepTheoPhieuChi !== undefined
           ? { soTiepTheoPhieuChi: updatePayload.soTiepTheoPhieuChi as number }
+          : {}),
+        ...(updatePayload.soTiepTheoChuyenNoiBo !== undefined
+          ? { soTiepTheoChuyenNoiBo: updatePayload.soTiepTheoChuyenNoiBo as number }
           : {}),
         phuongThucThanhToanMacDinh: updatePayload.phuongThucThanhToanMacDinh as string,
         columnMappingConfig: cleanMapping ?? current.columnMappingConfig,
@@ -355,6 +376,13 @@ export const cloudBankAccountRepo: IBankAccountRepo = {
             1,
             Math.trunc(Number(cur.soTiepTheoPhieuChi) || 1),
             Math.trunc(Number(cashCounters.soTiepTheoPhieuChi) || 1)
+          );
+        }
+        if (cashCounters?.soTiepTheoChuyenNoiBo !== undefined) {
+          updates.soTiepTheoChuyenNoiBo = Math.max(
+            1,
+            Math.trunc(Number(cur.soTiepTheoChuyenNoiBo) || 1),
+            Math.trunc(Number(cashCounters.soTiepTheoChuyenNoiBo) || 1)
           );
         }
 

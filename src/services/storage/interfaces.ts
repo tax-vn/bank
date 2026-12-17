@@ -39,6 +39,7 @@ export interface BankAccountInput {
   soTiepTheoBaoNo?: number;
   soTiepTheoPhieuThu?: number;
   soTiepTheoPhieuChi?: number;
+  soTiepTheoChuyenNoiBo?: number;
   phuongThucThanhToanMacDinh?: string;
   columnMappingConfig?: ColumnMappingConfig;
 }
@@ -58,7 +59,11 @@ export interface IBankAccountRepo {
     soTiepTheoBaoCo: number,
     soTiepTheoBaoNo: number,
     companyId?: string,
-    cashCounters?: { soTiepTheoPhieuThu?: number; soTiepTheoPhieuChi?: number }
+    cashCounters?: {
+      soTiepTheoPhieuThu?: number;
+      soTiepTheoPhieuChi?: number;
+      soTiepTheoChuyenNoiBo?: number;
+    }
   ): Promise<void>;
   remove(id: string, companyId?: string): Promise<void>;
 }

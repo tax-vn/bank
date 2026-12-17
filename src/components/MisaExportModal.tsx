@@ -35,6 +35,7 @@ interface MisaExportModalProps {
   isOpen: boolean;
   company: Company;
   bankAccount: BankAccount;
+  companyBankAccounts?: BankAccount[];
   rows: ReconciledRow[];
   newSessionPartners: Partner[];
   validation: ValidationSummary;
@@ -55,19 +56,19 @@ const SOFTWARE_OPTIONS: {
     id: 'MISA_AMIS',
     name: 'MISA AMIS Kế toán',
     shortName: 'MISA AMIS',
-    desc: '7 sheet chuẩn MISA AMIS Online (KH, NCC, Thu/Chi TG, Phiếu Thu/Chi TM)',
+    desc: '8 sheet chuẩn MISA AMIS Online (KH, NCC, Thu/Chi TG, PT/PC, Chuyển tiền NB)',
   },
   {
     id: 'MISA_SME',
     name: 'MISA SME.NET',
     shortName: 'MISA SME',
-    desc: '7 sheet chuẩn MISA SME Desktop (kèm cột Hiển thị trên sổ & Phiếu Thu/Chi)',
+    desc: '8 sheet chuẩn MISA SME Desktop (kèm Hiển thị trên sổ, PT/PC & Chuyển tiền NB)',
   },
   {
     id: 'SMART_PRO',
     name: 'Smart Pro (Năng Động)',
     shortName: 'Smart Pro',
-    desc: '7 sheet chuẩn CHUNG_TU_GOC + DMDT + Báo Có/Nợ + Phiếu Thu/Chi (F8)',
+    desc: '8 sheet chuẩn CHUNG_TU_GOC + DMDT + BC/BN + PT/PC + Chuyển NB (F8)',
   },
 ];
 
@@ -75,6 +76,7 @@ export function MisaExportModal({
   isOpen,
   company,
   bankAccount,
+  companyBankAccounts = [],
   rows,
   newSessionPartners,
   validation,
@@ -114,6 +116,9 @@ export function MisaExportModal({
     soBatDauPhieuThu: bankAccount.soTiepTheoPhieuThu ?? 1,
     tienToPhieuChi: 'PC',
     soBatDauPhieuChi: bankAccount.soTiepTheoPhieuChi ?? 1,
+    splitInternalTransfers: true,
+    tienToChuyenNoiBo: 'CTNB',
+    soBatDauChuyenNoiBo: bankAccount.soTiepTheoChuyenNoiBo ?? 1,
     phuongThucThanhToan: bankAccount.phuongThucThanhToanMacDinh,
     kyDoiChieu: defaultPeriod(),
     exportMode: 'COMBINED',
@@ -122,6 +127,7 @@ export function MisaExportModal({
     smartProLoaiCtBaoNo: 'BN',
     smartProLoaiCtPhieuThu: 'PT',
     smartProLoaiCtPhieuChi: 'PC',
+    smartProLoaiCtChuyenNoiBo: 'CTNB',
   });
 
   const [overrideErrors, setOverrideErrors] = useState(false);
@@ -154,6 +160,9 @@ export function MisaExportModal({
       soBatDauPhieuThu: bankAccount.soTiepTheoPhieuThu ?? 1,
       tienToPhieuChi: prev.tienToPhieuChi || 'PC',
       soBatDauPhieuChi: bankAccount.soTiepTheoPhieuChi ?? 1,
+      splitInternalTransfers: prev.splitInternalTransfers ?? true,
+      tienToChuyenNoiBo: prev.tienToChuyenNoiBo || 'CTNB',
+      soBatDauChuyenNoiBo: bankAccount.soTiepTheoChuyenNoiBo ?? 1,
       phuongThucThanhToan: bankAccount.phuongThucThanhToanMacDinh,
       kyDoiChieu: defaultPeriod(),
       exportMode: prev.exportMode || 'COMBINED',
@@ -162,6 +171,7 @@ export function MisaExportModal({
       smartProLoaiCtBaoNo: prev.smartProLoaiCtBaoNo || 'BN',
       smartProLoaiCtPhieuThu: prev.smartProLoaiCtPhieuThu || 'PT',
       smartProLoaiCtPhieuChi: prev.smartProLoaiCtPhieuChi || 'PC',
+      smartProLoaiCtChuyenNoiBo: prev.smartProLoaiCtChuyenNoiBo || 'CTNB',
     }));
     setOverrideErrors(false);
     setExportResult(null);
@@ -182,16 +192,19 @@ export function MisaExportModal({
   const canExport = !hasErrors || overrideErrors;
 
   const splitCash = config.splitCashVouchers !== false;
+  const splitInternal = config.splitInternalTransfers !== false;
   let baoCoCount = 0;
   let baoNoCount = 0;
   let phieuThuCount = 0;
   let phieuChiCount = 0;
+  let chuyenNoiBoCount = 0;
   for (const r of rows) {
-    const kind = classifyRowForExport(r, splitCash);
+    const kind = classifyRowForExport(r, splitCash, splitInternal);
     if (kind === 'BAO_CO') baoCoCount++;
     else if (kind === 'BAO_NO') baoNoCount++;
     else if (kind === 'PHIEU_THU') phieuThuCount++;
     else if (kind === 'PHIEU_CHI') phieuChiCount++;
+    else if (kind === 'CHUYEN_NOI_BO') chuyenNoiBoCount++;
   }
   const newKhCount = newSessionPartners.filter(
     (p) => p.loai === 'KH' || p.loai === 'KH_NCC'
@@ -208,6 +221,7 @@ export function MisaExportModal({
       newSessionPartners,
       config,
       validation,
+      companyBankAccounts,
     });
     setExportResult(res);
   };
@@ -261,6 +275,7 @@ export function MisaExportModal({
         newSessionPartners,
         config,
         validation,
+        companyBankAccounts,
         skipBrowserDownload: true,
       });
       setExportResult(res);
@@ -315,6 +330,7 @@ export function MisaExportModal({
       {
         soTiepTheoPhieuThu: exportResult.nextPhieuThuNumber,
         soTiepTheoPhieuChi: exportResult.nextPhieuChiNumber,
+        soTiepTheoChuyenNoiBo: exportResult.nextChuyenNoiBoNumber,
       }
     );
     await logRepo.addLog({
@@ -341,7 +357,7 @@ export function MisaExportModal({
                 Xuất File Excel Chuẩn Import — {activeSoftware.name}
               </h2>
               <p className="text-xs text-slate-500">
-                {company.tenVietTat} ({company.mst}) · {company.cheDoKeToan} · 7 sheet sạch tiêu đề dòng 1
+                {company.tenVietTat} ({company.mst}) · {company.cheDoKeToan} · 8 sheet sạch tiêu đề dòng 1
               </p>
             </div>
           </div>
@@ -383,9 +399,9 @@ export function MisaExportModal({
             </div>
           </div>
 
-          {/* Summary counts of 7 sheets */}
+          {/* Summary counts of 8 sheets */}
           {config.softwareTarget === 'SMART_PRO' ? (
-            <div className="grid grid-cols-4 sm:grid-cols-7 gap-2 text-center border border-slate-200 rounded-lg p-3 bg-slate-50 text-xs">
+            <div className="grid grid-cols-4 sm:grid-cols-8 gap-2 text-center border border-slate-200 rounded-lg p-3 bg-slate-50 text-xs">
               <div>
                 <div className="font-mono font-semibold text-slate-900 tabular-nums">
                   {newSessionPartners.length}
@@ -421,12 +437,18 @@ export function MisaExportModal({
                 </div>
               </div>
               <div>
+                <div className="font-mono font-semibold text-indigo-700 tabular-nums">{chuyenNoiBoCount}</div>
+                <div className="text-[11px] text-slate-500">
+                  Chuyển NB ({config.smartProLoaiCtChuyenNoiBo || 'CTNB'})
+                </div>
+              </div>
+              <div>
                 <div className="font-mono font-semibold text-slate-900 tabular-nums">{rows.length}</div>
                 <div className="text-[11px] text-slate-500">Báo cáo ĐC</div>
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-4 sm:grid-cols-7 gap-2 text-center border border-slate-200 rounded-lg p-3 bg-slate-50 text-xs">
+            <div className="grid grid-cols-4 sm:grid-cols-8 gap-2 text-center border border-slate-200 rounded-lg p-3 bg-slate-50 text-xs">
               <div>
                 <div className="font-mono font-semibold text-slate-900 tabular-nums">{newKhCount}</div>
                 <div className="text-[11px] text-slate-500">KH mới</div>
@@ -450,6 +472,10 @@ export function MisaExportModal({
               <div>
                 <div className="font-mono font-semibold text-amber-700 tabular-nums">{phieuChiCount}</div>
                 <div className="text-[11px] text-slate-500">Phiếu Chi (PC)</div>
+              </div>
+              <div>
+                <div className="font-mono font-semibold text-indigo-700 tabular-nums">{chuyenNoiBoCount}</div>
+                <div className="text-[11px] text-slate-500">Chuyển NB (CTNB)</div>
               </div>
               <div>
                 <div className="font-mono font-semibold text-slate-900 tabular-nums">{rows.length}</div>
@@ -522,6 +548,29 @@ export function MisaExportModal({
             </label>
           </div>
 
+          {/* Internal Transfer Split Toggle */}
+          <div className="p-3.5 bg-indigo-50/60 border border-indigo-200 rounded-lg text-xs">
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={splitInternal}
+                onChange={(e) => {
+                  setConfig({ ...config, splitInternalTransfers: e.target.checked });
+                  setExportResult(null);
+                }}
+                className="mt-0.5 rounded border-indigo-400 text-indigo-700"
+              />
+              <div>
+                <div className="font-semibold text-indigo-950">
+                  Tự động tách giao dịch Chuyển tiền nội bộ (Nợ 112x / Có 112x) sang sheet Chuyển tiền nội bộ
+                </div>
+                <div className="text-[11px] text-indigo-800 mt-0.5 leading-snug">
+                  Tự động điền <strong>Tài khoản đi / Tài khoản đến</strong> theo chiều phát sinh (PS Nợ: TK hiện tại → TK đối ứng; PS Có: TK đối ứng → TK hiện tại) và tự khớp danh sách TK ngân hàng của công ty.
+                </div>
+              </div>
+            </label>
+          </div>
+
           {/* Software-specific Options */}
           {config.softwareTarget === 'MISA_SME' && (
             <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap items-center justify-between gap-3 text-xs">
@@ -530,7 +579,7 @@ export function MisaExportModal({
                   Tùy chọn sổ sách MISA SME (Cột &ldquo;Hiển thị trên sổ&rdquo;)
                 </div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
-                  Áp dụng cho chứng từ Thu/Chi tiền gửi và Phiếu Thu/Phiếu Chi tiền mặt khi nạp vào MISA SME.NET
+                  Áp dụng cho chứng từ Thu/Chi tiền gửi, Phiếu Thu/Phiếu Chi tiền mặt và Chuyển tiền nội bộ khi nạp vào MISA SME.NET
                 </div>
               </div>
               <select
@@ -556,10 +605,10 @@ export function MisaExportModal({
                   Cấu hình Loại chứng từ Smart Pro (Cột LOAI_CT)
                 </div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
-                  Xuất sẵn sheet gộp <span className="font-mono">SMARTPRO_CHUNG_TU_GOC</span> (nhập bằng phím F8 → Nhập phát sinh từ Excel) cùng 4 sheet tách riêng Báo Có, Báo Nợ, Phiếu Thu, Phiếu Chi và <span className="font-mono">SMARTPRO_DMDT_MOI</span>.
+                  Xuất sẵn sheet gộp <span className="font-mono">SMARTPRO_CHUNG_TU_GOC</span> (nhập bằng phím F8 → Nhập phát sinh từ Excel) cùng 5 sheet tách riêng Báo Có, Báo Nợ, Phiếu Thu, Phiếu Chi, Chuyển tiền nội bộ và <span className="font-mono">SMARTPRO_DMDT_MOI</span>.
                 </div>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                 <div>
                   <label className="block text-[11px] font-medium text-slate-600 mb-1">
                     LOAI_CT Báo Có
@@ -608,6 +657,22 @@ export function MisaExportModal({
                     value={config.smartProLoaiCtPhieuChi || 'PC'}
                     onChange={(e) =>
                       setConfig({ ...config, smartProLoaiCtPhieuChi: e.target.value.toUpperCase() })
+                    }
+                    className="w-full h-8 px-2.5 font-mono text-xs border border-slate-200 rounded-md bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    LOAI_CT Chuyển NB
+                  </label>
+                  <input
+                    type="text"
+                    value={config.smartProLoaiCtChuyenNoiBo || 'CTNB'}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        smartProLoaiCtChuyenNoiBo: e.target.value.toUpperCase(),
+                      })
                     }
                     className="w-full h-8 px-2.5 font-mono text-xs border border-slate-200 rounded-md bg-white"
                   />
@@ -779,6 +844,32 @@ export function MisaExportModal({
                 />
               </div>
             </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Tiền tố Chuyển NB</label>
+                <input
+                  type="text"
+                  value={config.tienToChuyenNoiBo || 'CTNB'}
+                  onChange={(e) => setConfig({ ...config, tienToChuyenNoiBo: e.target.value })}
+                  className="w-full h-9 px-2.5 font-mono border border-slate-200 rounded-md"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Số bắt đầu Chuyển NB</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={config.soBatDauChuyenNoiBo ?? 1}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      soBatDauChuyenNoiBo: Math.max(1, Number(e.target.value) || 1),
+                    })
+                  }
+                  className="w-full h-9 px-2.5 font-mono border border-slate-200 rounded-md"
+                />
+              </div>
+            </div>
           </div>
 
           {/* Export Mode */}
@@ -794,9 +885,9 @@ export function MisaExportModal({
                     : 'border-slate-200 hover:bg-slate-50 text-slate-700'
                 }`}
               >
-                <div className="font-semibold">1 file tổng hợp 7 sheet</div>
+                <div className="font-semibold">1 file tổng hợp 8 sheet</div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
-                  Gồm đủ 7 sheet (KH, NCC, Báo Có, Báo Nợ, Phiếu Thu, Phiếu Chi, Báo cáo ĐC) chuẩn {activeSoftware.shortName}
+                  Gồm đủ 8 sheet (KH, NCC, Báo Có, Báo Nợ, Phiếu Thu, Phiếu Chi, Chuyển tiền NB, Báo cáo ĐC) chuẩn {activeSoftware.shortName}
                 </div>
               </button>
               <button
@@ -810,7 +901,7 @@ export function MisaExportModal({
               >
                 <div className="font-semibold">Xuất từng file .xlsx riêng lẻ</div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
-                  Tách riêng từng file (gồm cả Phiếu Thu &amp; Phiếu Chi) để Import trực tiếp từng phân hệ {activeSoftware.shortName}
+                  Tách riêng từng file (gồm cả Phiếu Thu, Phiếu Chi &amp; Chuyển tiền nội bộ) để Import trực tiếp từng phân hệ {activeSoftware.shortName}
                 </div>
               </button>
             </div>
@@ -859,6 +950,14 @@ export function MisaExportModal({
                   <strong className="font-mono">
                     {config.tienToPhieuChi || 'PC'}
                     {String(exportResult.nextPhieuChiNumber).padStart(4, '0')}
+                  </strong>
+                </span>
+                <span>·</span>
+                <span>
+                  Chuyển NB{' '}
+                  <strong className="font-mono">
+                    {config.tienToChuyenNoiBo || 'CTNB'}
+                    {String(exportResult.nextChuyenNoiBoNumber).padStart(4, '0')}
                   </strong>
                 </span>
               </div>

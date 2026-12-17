@@ -52,6 +52,7 @@ export interface BankAccount {
   soTiepTheoBaoNo: number;
   soTiepTheoPhieuThu?: number;
   soTiepTheoPhieuChi?: number;
+  soTiepTheoChuyenNoiBo?: number;
   phuongThucThanhToanMacDinh: string;
   columnMappingConfig?: ColumnMappingConfig;
   createdAt: string;
@@ -256,6 +257,9 @@ export interface MisaExportConfig {
   soBatDauPhieuThu?: number;
   tienToPhieuChi?: string;
   soBatDauPhieuChi?: number;
+  splitInternalTransfers?: boolean;
+  tienToChuyenNoiBo?: string;
+  soBatDauChuyenNoiBo?: number;
   phuongThucThanhToan: string;
   kyDoiChieu: string;
   exportMode: 'COMBINED' | 'SEPARATE';
@@ -263,6 +267,7 @@ export interface MisaExportConfig {
   smartProLoaiCtBaoNo?: string;
   smartProLoaiCtPhieuThu?: string;
   smartProLoaiCtPhieuChi?: string;
+  smartProLoaiCtChuyenNoiBo?: string;
   misaSmeSoSach?: 'Sổ tài chính' | 'Sổ quản trị';
 }
 

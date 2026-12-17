@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import type {
+  BankAccount,
   Company,
   MisaExportConfig,
   Partner,
@@ -18,36 +19,50 @@ export interface MisaExportResult {
   nextBaoNoNumber: number;
   nextPhieuThuNumber: number;
   nextPhieuChiNumber: number;
+  nextChuyenNoiBoNumber: number;
   baoCoCount: number;
   baoNoCount: number;
   phieuThuCount: number;
   phieuChiCount: number;
+  chuyenNoiBoCount: number;
   newCustomerCount: number;
   newVendorCount: number;
   downloadedFiles: string[];
   generatedFiles: GeneratedWorkbookFile[];
 }
 
-export type ExportVoucherKind = 'BAO_CO' | 'BAO_NO' | 'PHIEU_THU' | 'PHIEU_CHI' | 'NONE';
+export type ExportVoucherKind =
+  | 'BAO_CO'
+  | 'BAO_NO'
+  | 'PHIEU_THU'
+  | 'PHIEU_CHI'
+  | 'CHUYEN_NOI_BO'
+  | 'NONE';
 
 /**
  * Phân loại dòng sao kê sang đúng loại chứng từ kế toán:
+ * - Chuyển tiền nội bộ giữa các TK ngân hàng (Nợ 112x / Có 112x) -> Chuyển tiền nội bộ (CTNB)
  * - Rút tiền gửi NH nhập quỹ tiền mặt (Nợ 111x / Có 112x, phát sinh Nợ trên sổ NH) -> Phiếu Thu tiền mặt (PT)
  * - Nộp tiền mặt vào TK ngân hàng (Nợ 112x / Có 111x, phát sinh Có trên sổ NH) -> Phiếu Chi tiền mặt (PC)
  * - Các giao dịch Thu/Chi tiền gửi còn lại -> Báo Có (NTT) / Báo Nợ (UNC)
  */
 export function classifyRowForExport(
   row: ReconciledRow,
-  splitCashVouchers = true
+  splitCashVouchers = true,
+  splitInternalTransfers = true
 ): ExportVoucherKind {
   const isCredit = row.credit > 0;
   const isDebit = row.debit > 0;
   if (!isCredit && !isDebit) return 'NONE';
 
-  if (splitCashVouchers) {
-    const tkNo = (row.tkNo || '').trim();
-    const tkCo = (row.tkCo || '').trim();
+  const tkNo = (row.tkNo || '').trim();
+  const tkCo = (row.tkCo || '').trim();
 
+  if (splitInternalTransfers && tkNo.startsWith('112') && tkCo.startsWith('112')) {
+    return 'CHUYEN_NOI_BO';
+  }
+
+  if (splitCashVouchers) {
     if (isDebit && tkNo.startsWith('111')) {
       return 'PHIEU_THU';
     }
@@ -57,6 +72,86 @@ export function classifyRowForExport(
   }
 
   return isCredit ? 'BAO_CO' : 'BAO_NO';
+}
+
+function normalizeBankAccountNumber(raw: string): string {
+  return (raw || '').replace(/[\s.-]/g, '').toUpperCase();
+}
+
+export function resolveInternalTransferAccounts(
+  row: ReconciledRow,
+  config: MisaExportConfig,
+  companyBankAccounts: BankAccount[] = []
+): {
+  tkDi: string;
+  tenNhDi: string;
+  tkDen: string;
+  tenNhDen: string;
+  soTien: number;
+} {
+  const currentStk = (config.soTaiKhoan || '').trim();
+  const currentBank = (config.tenNganHang || '').trim();
+  const currentNorm = normalizeBankAccountNumber(currentStk);
+
+  const otherCompanyAccounts = companyBankAccounts.filter((acc) => {
+    const norm = normalizeBankAccountNumber(acc.soTaiKhoan);
+    return norm.length > 0 && norm !== currentNorm;
+  });
+
+  let cpStk = (row.counterpartyAccount || '').trim();
+  let cpBank = (row.counterpartyBank || '').trim();
+
+  if (cpStk) {
+    const cpNorm = normalizeBankAccountNumber(cpStk);
+    const matchedAcc = otherCompanyAccounts.find((acc) => {
+      const accNorm = normalizeBankAccountNumber(acc.soTaiKhoan);
+      return (
+        accNorm === cpNorm ||
+        (accNorm.length >= 6 && cpNorm.includes(accNorm)) ||
+        (cpNorm.length >= 6 && accNorm.includes(cpNorm))
+      );
+    });
+    if (matchedAcc) {
+      if (normalizeBankAccountNumber(matchedAcc.soTaiKhoan) === cpNorm) {
+        cpStk = matchedAcc.soTaiKhoan.trim();
+      }
+      if (!cpBank) {
+        cpBank = matchedAcc.tenNganHang.trim();
+      }
+    }
+  } else if (otherCompanyAccounts.length > 0 && row.description) {
+    const descNorm = normalizeBankAccountNumber(row.description);
+    const matchedAcc = otherCompanyAccounts.find((acc) => {
+      const accNorm = normalizeBankAccountNumber(acc.soTaiKhoan);
+      return accNorm.length >= 6 && descNorm.includes(accNorm);
+    });
+    if (matchedAcc) {
+      cpStk = matchedAcc.soTaiKhoan.trim();
+      if (!cpBank) {
+        cpBank = matchedAcc.tenNganHang.trim();
+      }
+    }
+  }
+
+  // Chiều phát sinh Nợ (Chi ra khỏi TK hiện tại): TK đi = TK hiện tại, TK đến = TK đối ứng
+  if (row.debit > 0) {
+    return {
+      tkDi: currentStk,
+      tenNhDi: currentBank,
+      tkDen: cpStk,
+      tenNhDen: cpBank,
+      soTien: Math.round(row.debit),
+    };
+  }
+
+  // Chiều phát sinh Có (Thu về TK hiện tại): TK đi = TK đối ứng, TK đến = TK hiện tại
+  return {
+    tkDi: cpStk,
+    tenNhDi: cpBank,
+    tkDen: currentStk,
+    tenNhDen: currentBank,
+    soTien: Math.round(row.credit),
+  };
 }
 
 function formatVoucherNo(prefix: string, seq: number): string {
@@ -264,12 +359,21 @@ export function exportAccountingWorkbooks(params: {
   newSessionPartners: Partner[];
   config: MisaExportConfig;
   validation: ValidationSummary;
+  companyBankAccounts?: BankAccount[];
   skipBrowserDownload?: boolean;
 }): MisaExportResult {
-  const { company, rows, newSessionPartners, config, validation, skipBrowserDownload = false } =
-    params;
+  const {
+    company,
+    rows,
+    newSessionPartners,
+    config,
+    validation,
+    companyBankAccounts = [],
+    skipBrowserDownload = false,
+  } = params;
   const target = config.softwareTarget || 'MISA_AMIS';
   const splitCashVouchers = config.splitCashVouchers !== false;
+  const splitInternalTransfers = config.splitInternalTransfers !== false;
 
   const tyGia = Number(config.tyGia) || 1;
   const loaiTien = (config.loaiTien || 'VND').trim().toUpperCase();
@@ -278,6 +382,7 @@ export function exportAccountingWorkbooks(params: {
   let nextNo = Math.max(1, Math.floor(config.soBatDauBaoNo));
   let nextPt = Math.max(1, Math.floor(config.soBatDauPhieuThu ?? 1));
   let nextPc = Math.max(1, Math.floor(config.soBatDauPhieuChi ?? 1));
+  let nextCtnb = Math.max(1, Math.floor(config.soBatDauChuyenNoiBo ?? 1));
 
   const rowVoucherMap = new Map<string, string>();
   const rowKindMap = new Map<string, ExportVoucherKind>();
@@ -286,10 +391,11 @@ export function exportAccountingWorkbooks(params: {
   let baoNoCount = 0;
   let phieuThuCount = 0;
   let phieuChiCount = 0;
+  let chuyenNoiBoCount = 0;
 
   // Assign voucher numbers deterministically across all software targets
   for (const row of rows) {
-    const kind = classifyRowForExport(row, splitCashVouchers);
+    const kind = classifyRowForExport(row, splitCashVouchers, splitInternalTransfers);
     rowKindMap.set(row.id, kind);
     if (kind === 'BAO_CO') {
       rowVoucherMap.set(row.id, formatVoucherNo(config.tienToBaoCo || 'NTT', nextCo++));
@@ -303,6 +409,12 @@ export function exportAccountingWorkbooks(params: {
     } else if (kind === 'PHIEU_CHI') {
       rowVoucherMap.set(row.id, formatVoucherNo(config.tienToPhieuChi || 'PC', nextPc++));
       phieuChiCount++;
+    } else if (kind === 'CHUYEN_NOI_BO') {
+      rowVoucherMap.set(
+        row.id,
+        formatVoucherNo(config.tienToChuyenNoiBo || 'CTNB', nextCtnb++)
+      );
+      chuyenNoiBoCount++;
     }
   }
 
@@ -392,6 +504,7 @@ export function exportAccountingWorkbooks(params: {
     const baoNoRows: (string | number)[][] = [];
     const phieuThuRows: (string | number)[][] = [];
     const phieuChiRows: (string | number)[][] = [];
+    const chuyenNoiBoRows: (string | number)[][] = [];
 
     for (const row of rows) {
       const kind = rowKindMap.get(row.id) || 'NONE';
@@ -493,6 +606,27 @@ export function exportAccountingWorkbooks(params: {
           quyDoi,
           config.soTaiKhoan,
           row.maDoiTuong,
+          row.khoanMucCp || '',
+        ]);
+      } else if (kind === 'CHUYEN_NOI_BO') {
+        const resolved = resolveInternalTransferAccounts(row, config, companyBankAccounts);
+        const quyDoi = Math.round(resolved.soTien * tyGia);
+        chuyenNoiBoRows.push([
+          row.transactionDate,
+          row.transactionDate,
+          voucherNo,
+          resolved.tkDi,
+          resolved.tenNhDi,
+          resolved.tkDen,
+          resolved.tenNhDen,
+          row.description,
+          loaiTien,
+          tyGia,
+          row.description,
+          row.tkNo,
+          row.tkCo,
+          resolved.soTien,
+          quyDoi,
           row.khoanMucCp || '',
         ]);
       }
@@ -612,6 +746,31 @@ export function exportAccountingWorkbooks(params: {
       [16, 16, 16, 28, 16, 30, 26, 22, 40, 10, 10, 40, 10, 10, 16, 16, 18, 18, 14]
     );
 
+    const wsChuyenNoiBo = buildTypedSheet(
+      [
+        'Ngày hạch toán (*)',
+        'Ngày chứng từ (*)',
+        'Số chứng từ (*)',
+        'Tài khoản đi (*)',
+        'Tên ngân hàng đi',
+        'Tài khoản đến (*)',
+        'Tên ngân hàng đến',
+        'Diễn giải',
+        'Loại tiền',
+        'Tỷ giá',
+        'Diễn giải hạch toán',
+        'TK Nợ (*)',
+        'TK Có (*)',
+        'Số tiền',
+        'Số tiền quy đổi',
+        'Khoản mục CP',
+      ],
+      chuyenNoiBoRows,
+      new Set([0, 1, 2, 3, 5, 11, 12]),
+      new Set([9, 13, 14]),
+      [16, 16, 16, 20, 24, 20, 24, 40, 10, 10, 40, 10, 10, 16, 16, 14]
+    );
+
     const { downloadedFiles, generatedFiles } = writeWorkbookOrSeparateFiles(
       [
         { name: 'MISA_DM_KhachHang', ws: wsKh, count: khRows.length, optionalEmpty: true },
@@ -630,6 +789,12 @@ export function exportAccountingWorkbooks(params: {
           count: phieuChiRows.length,
           optionalEmpty: !splitCashVouchers,
         },
+        {
+          name: 'MISA_ChuyenTien_NoiBo',
+          ws: wsChuyenNoiBo,
+          count: chuyenNoiBoRows.length,
+          optionalEmpty: !splitInternalTransfers,
+        },
         { name: 'BaoCao_DoiChieu', ws: report.ws, count: report.count },
       ],
       config.exportMode,
@@ -643,10 +808,12 @@ export function exportAccountingWorkbooks(params: {
       nextBaoNoNumber: nextNo,
       nextPhieuThuNumber: nextPt,
       nextPhieuChiNumber: nextPc,
+      nextChuyenNoiBoNumber: nextCtnb,
       baoCoCount,
       baoNoCount,
       phieuThuCount,
       phieuChiCount,
+      chuyenNoiBoCount,
       newCustomerCount: khRows.length,
       newVendorCount: nccRows.length,
       downloadedFiles,
@@ -722,6 +889,7 @@ export function exportAccountingWorkbooks(params: {
     const smeChiRows: (string | number)[][] = [];
     const smePhieuThuRows: (string | number)[][] = [];
     const smePhieuChiRows: (string | number)[][] = [];
+    const smeChuyenNoiBoRows: (string | number)[][] = [];
 
     for (const row of rows) {
       const kind = rowKindMap.get(row.id) || 'NONE';
@@ -828,6 +996,28 @@ export function exportAccountingWorkbooks(params: {
           quyDoi,
           config.soTaiKhoan,
           row.maDoiTuong,
+          row.khoanMucCp || '',
+        ]);
+      } else if (kind === 'CHUYEN_NOI_BO') {
+        const resolved = resolveInternalTransferAccounts(row, config, companyBankAccounts);
+        const quyDoi = Math.round(resolved.soTien * tyGia);
+        smeChuyenNoiBoRows.push([
+          soSach,
+          row.transactionDate,
+          row.transactionDate,
+          voucherNo,
+          resolved.tkDi,
+          resolved.tenNhDi,
+          resolved.tkDen,
+          resolved.tenNhDen,
+          row.description,
+          loaiTien,
+          tyGia,
+          row.description,
+          row.tkNo,
+          row.tkCo,
+          resolved.soTien,
+          quyDoi,
           row.khoanMucCp || '',
         ]);
       }
@@ -952,6 +1142,32 @@ export function exportAccountingWorkbooks(params: {
       [16, 16, 16, 16, 28, 16, 30, 26, 22, 40, 10, 10, 40, 10, 10, 16, 16, 18, 16, 14]
     );
 
+    const wsSmeChuyenNoiBo = buildTypedSheet(
+      [
+        'Hiển thị trên sổ',
+        'Ngày hạch toán (*)',
+        'Ngày chứng từ (*)',
+        'Số chứng từ (*)',
+        'Tài khoản đi (*)',
+        'Tên ngân hàng đi',
+        'Tài khoản đến (*)',
+        'Tên ngân hàng đến',
+        'Diễn giải',
+        'Loại tiền',
+        'Tỷ giá',
+        'Diễn giải (Hạch toán)',
+        'TK Nợ (*)',
+        'TK Có (*)',
+        'Số tiền',
+        'Số tiền quy đổi',
+        'Khoản mục CP',
+      ],
+      smeChuyenNoiBoRows,
+      new Set([1, 2, 3, 4, 6, 12, 13]),
+      new Set([10, 14, 15]),
+      [16, 16, 16, 16, 20, 24, 20, 24, 40, 10, 10, 40, 10, 10, 16, 16, 14]
+    );
+
     const { downloadedFiles, generatedFiles } = writeWorkbookOrSeparateFiles(
       [
         { name: 'SME_DM_KhachHang', ws: wsSmeKh, count: smeKhRows.length, optionalEmpty: true },
@@ -970,6 +1186,12 @@ export function exportAccountingWorkbooks(params: {
           count: smePhieuChiRows.length,
           optionalEmpty: !splitCashVouchers,
         },
+        {
+          name: 'SME_ChuyenTienNoiBo',
+          ws: wsSmeChuyenNoiBo,
+          count: smeChuyenNoiBoRows.length,
+          optionalEmpty: !splitInternalTransfers,
+        },
         { name: 'BaoCao_DoiChieu', ws: report.ws, count: report.count },
       ],
       config.exportMode,
@@ -983,10 +1205,12 @@ export function exportAccountingWorkbooks(params: {
       nextBaoNoNumber: nextNo,
       nextPhieuThuNumber: nextPt,
       nextPhieuChiNumber: nextPc,
+      nextChuyenNoiBoNumber: nextCtnb,
       baoCoCount,
       baoNoCount,
       phieuThuCount,
       phieuChiCount,
+      chuyenNoiBoCount,
       newCustomerCount: smeKhRows.length,
       newVendorCount: smeNccRows.length,
       downloadedFiles,
@@ -995,12 +1219,13 @@ export function exportAccountingWorkbooks(params: {
   }
 
   // =========================================================================
-  // TARGET 3: SMART PRO (7 sheets: DMDT, CHUNG_TU_GOC, BAO_CO, BAO_NO, PHIEU_THU, PHIEU_CHI, BaoCao)
+  // TARGET 3: SMART PRO (8 sheets: DMDT, CHUNG_TU_GOC, BAO_CO, BAO_NO, PHIEU_THU, PHIEU_CHI, CHUYEN_NOI_BO, BaoCao)
   // =========================================================================
   const loaiCtBc = (config.smartProLoaiCtBaoCo || 'BC').trim().toUpperCase();
   const loaiCtBn = (config.smartProLoaiCtBaoNo || 'BN').trim().toUpperCase();
   const loaiCtPt = (config.smartProLoaiCtPhieuThu || 'PT').trim().toUpperCase();
   const loaiCtPc = (config.smartProLoaiCtPhieuChi || 'PC').trim().toUpperCase();
+  const loaiCtCtnb = (config.smartProLoaiCtChuyenNoiBo || 'CTNB').trim().toUpperCase();
 
   const spHeaders = [
     'LOAI_CT',
@@ -1030,6 +1255,7 @@ export function exportAccountingWorkbooks(params: {
   const spBnRows: (string | number)[][] = [];
   const spPtRows: (string | number)[][] = [];
   const spPcRows: (string | number)[][] = [];
+  const spCtnbRows: (string | number)[][] = [];
 
   for (const row of rows) {
     const kind = rowKindMap.get(row.id) || 'NONE';
@@ -1054,7 +1280,9 @@ export function exportAccountingWorkbooks(params: {
         : '';
 
     const loaiCt =
-      kind === 'PHIEU_THU'
+      kind === 'CHUYEN_NOI_BO'
+        ? loaiCtCtnb
+        : kind === 'PHIEU_THU'
         ? loaiCtPt
         : kind === 'PHIEU_CHI'
         ? loaiCtPc
@@ -1090,6 +1318,7 @@ export function exportAccountingWorkbooks(params: {
     else if (kind === 'BAO_NO') spBnRows.push(spRow);
     else if (kind === 'PHIEU_THU') spPtRows.push(spRow);
     else if (kind === 'PHIEU_CHI') spPcRows.push(spRow);
+    else if (kind === 'CHUYEN_NOI_BO') spCtnbRows.push(spRow);
   }
 
   const spTextCols = new Set([0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 12, 14, 17]);
@@ -1101,6 +1330,7 @@ export function exportAccountingWorkbooks(params: {
   const wsSpBn = buildTypedSheet(spHeaders, spBnRows, spTextCols, spNumCols, spWidths);
   const wsSpPt = buildTypedSheet(spHeaders, spPtRows, spTextCols, spNumCols, spWidths);
   const wsSpPc = buildTypedSheet(spHeaders, spPcRows, spTextCols, spNumCols, spWidths);
+  const wsSpCtnb = buildTypedSheet(spHeaders, spCtnbRows, spTextCols, spNumCols, spWidths);
 
   const spDmdtRows: (string | number)[][] = newSessionPartners.map((p) => [
     p.maDoiTuong,
@@ -1138,6 +1368,12 @@ export function exportAccountingWorkbooks(params: {
         count: spPcRows.length,
         optionalEmpty: !splitCashVouchers,
       },
+      {
+        name: 'SMARTPRO_CHUYEN_NOI_BO',
+        ws: wsSpCtnb,
+        count: spCtnbRows.length,
+        optionalEmpty: !splitInternalTransfers,
+      },
       { name: 'BaoCao_DoiChieu', ws: report.ws, count: report.count },
     ],
     config.exportMode,
@@ -1151,10 +1387,12 @@ export function exportAccountingWorkbooks(params: {
     nextBaoNoNumber: nextNo,
     nextPhieuThuNumber: nextPt,
     nextPhieuChiNumber: nextPc,
+    nextChuyenNoiBoNumber: nextCtnb,
     baoCoCount,
     baoNoCount,
     phieuThuCount,
     phieuChiCount,
+    chuyenNoiBoCount,
     newCustomerCount: khNewPartners.length,
     newVendorCount: nccNewPartners.length,
     downloadedFiles,

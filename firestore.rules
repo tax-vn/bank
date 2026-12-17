@@ -196,7 +196,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'companyId', 'soTaiKhoan', 'tenNganHang', 'loaiTien', 'tyGiaMacDinh',
           'tienToBaoCo', 'soTiepTheoBaoCo', 'tienToBaoNo', 'soTiepTheoBaoNo',
-          'soTiepTheoPhieuThu', 'soTiepTheoPhieuChi',
+          'soTiepTheoPhieuThu', 'soTiepTheoPhieuChi', 'soTiepTheoChuyenNoiBo',
           'phuongThucThanhToanMacDinh', 'columnMappingConfig', 'createdAt', 'updatedAt'
         ])
         && data.id is string
@@ -226,6 +226,7 @@ service cloud.firestore {
         && data.soTiepTheoBaoNo >= 1
         && (!('soTiepTheoPhieuThu' in data) || (data.soTiepTheoPhieuThu is number && data.soTiepTheoPhieuThu >= 1))
         && (!('soTiepTheoPhieuChi' in data) || (data.soTiepTheoPhieuChi is number && data.soTiepTheoPhieuChi >= 1))
+        && (!('soTiepTheoChuyenNoiBo' in data) || (data.soTiepTheoChuyenNoiBo is number && data.soTiepTheoChuyenNoiBo >= 1))
         && data.phuongThucThanhToanMacDinh is string
         && data.phuongThucThanhToanMacDinh.size() <= 120
         && (!('columnMappingConfig' in data) || isValidColumnMapping(data.columnMappingConfig))
@@ -495,7 +496,8 @@ service cloud.firestore {
             isAdmin()
             // Action: Update voucher sequence counters
             || incoming().diff(existing()).affectedKeys().hasOnly([
-              'soTiepTheoBaoCo', 'soTiepTheoBaoNo', 'soTiepTheoPhieuThu', 'soTiepTheoPhieuChi', 'updatedAt'
+              'soTiepTheoBaoCo', 'soTiepTheoBaoNo', 'soTiepTheoPhieuThu',
+              'soTiepTheoPhieuChi', 'soTiepTheoChuyenNoiBo', 'updatedAt'
             ])
             // Action: Save column mapping config
             || incoming().diff(existing()).affectedKeys().hasOnly([
@@ -505,7 +507,7 @@ service cloud.firestore {
             || incoming().diff(existing()).affectedKeys().hasOnly([
               'soTaiKhoan', 'tenNganHang', 'loaiTien', 'tyGiaMacDinh',
               'tienToBaoCo', 'soTiepTheoBaoCo', 'tienToBaoNo', 'soTiepTheoBaoNo',
-              'soTiepTheoPhieuThu', 'soTiepTheoPhieuChi',
+              'soTiepTheoPhieuThu', 'soTiepTheoPhieuChi', 'soTiepTheoChuyenNoiBo',
               'phuongThucThanhToanMacDinh', 'columnMappingConfig', 'updatedAt'
             ])
           );

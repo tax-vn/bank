@@ -326,6 +326,12 @@ export const cloudBackupService: IBackupService = {
         if (b.soTiepTheoPhieuChi !== undefined) {
           baseFields.soTiepTheoPhieuChi = Math.max(1, Math.trunc(Number(b.soTiepTheoPhieuChi) || 1));
         }
+        if (b.soTiepTheoChuyenNoiBo !== undefined) {
+          baseFields.soTiepTheoChuyenNoiBo = Math.max(
+            1,
+            Math.trunc(Number(b.soTiepTheoChuyenNoiBo) || 1)
+          );
+        }
         if (cleanMapping) {
           baseFields.columnMappingConfig = cleanMapping;
         }

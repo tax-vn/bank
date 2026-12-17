@@ -39,6 +39,9 @@ export const localBankAccountRepo: IBankAccountRepo = {
       ...(input.soTiepTheoPhieuChi !== undefined
         ? { soTiepTheoPhieuChi: Math.max(1, Number(input.soTiepTheoPhieuChi) || 1) }
         : {}),
+      ...(input.soTiepTheoChuyenNoiBo !== undefined
+        ? { soTiepTheoChuyenNoiBo: Math.max(1, Number(input.soTiepTheoChuyenNoiBo) || 1) }
+        : {}),
       phuongThucThanhToanMacDinh:
         (input.phuongThucThanhToanMacDinh || 'Ủy nhiệm chi').trim(),
       columnMappingConfig: input.columnMappingConfig,
@@ -98,6 +101,11 @@ export const localBankAccountRepo: IBankAccountRepo = {
         : current.soTiepTheoPhieuChi !== undefined
         ? { soTiepTheoPhieuChi: current.soTiepTheoPhieuChi }
         : {}),
+      ...(patch.soTiepTheoChuyenNoiBo !== undefined
+        ? { soTiepTheoChuyenNoiBo: Math.max(1, Number(patch.soTiepTheoChuyenNoiBo) || 1) }
+        : current.soTiepTheoChuyenNoiBo !== undefined
+        ? { soTiepTheoChuyenNoiBo: current.soTiepTheoChuyenNoiBo }
+        : {}),
       phuongThucThanhToanMacDinh:
         patch.phuongThucThanhToanMacDinh !== undefined
           ? patch.phuongThucThanhToanMacDinh.trim()
@@ -132,6 +140,9 @@ export const localBankAccountRepo: IBankAccountRepo = {
     }
     if (cashCounters?.soTiepTheoPhieuChi !== undefined) {
       patch.soTiepTheoPhieuChi = cashCounters.soTiepTheoPhieuChi;
+    }
+    if (cashCounters?.soTiepTheoChuyenNoiBo !== undefined) {
+      patch.soTiepTheoChuyenNoiBo = cashCounters.soTiepTheoChuyenNoiBo;
     }
     await db.bankAccounts.update(id, patch);
     recordLocalMutation(1);

@@ -175,6 +175,9 @@
         "soTiepTheoPhieuChi": {
           "type": "number"
         },
+        "soTiepTheoChuyenNoiBo": {
+          "type": "number"
+        },
         "phuongThucThanhToanMacDinh": {
           "type": "string",
           "maxLength": 120

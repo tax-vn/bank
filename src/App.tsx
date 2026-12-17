@@ -1281,6 +1281,7 @@ export default function App() {
           isOpen={exportModalOpen}
           company={activeCompany}
           bankAccount={selectedBankAccount}
+          companyBankAccounts={bankAccounts}
           rows={reconciledRows}
           newSessionPartners={newSessionPartners}
           validation={validation}

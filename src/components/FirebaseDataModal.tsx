@@ -1714,6 +1714,9 @@ export function FirebaseDataModal({
                                         <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
                                           PC: #{acc.soTiepTheoPhieuChi ?? 1}
                                         </span>
+                                        <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
+                                          CTNB: #{acc.soTiepTheoChuyenNoiBo ?? 1}
+                                        </span>
                                       </div>
                                     </td>
                                   </tr>
