@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpDown,
   BarChart3,
   BookMarked,
   Building2,
@@ -10,16 +11,18 @@ import {
   Download,
   Eraser,
   Eye,
+  Filter,
   History,
   Landmark,
   Loader2,
   RefreshCw,
+  RotateCcw,
   Search,
   Trash2,
   Users,
   X,
 } from 'lucide-react';
-import type { Company, Partner, PartnerType } from '../types';
+import type { AccountingRegime, Company, Partner, PartnerType } from '../types';
 import { removeDiacritics } from '../utils/normalizeVN';
 import { useStorage } from '../contexts/StorageContext';
 import {
@@ -57,6 +60,15 @@ interface FirebaseDataModalProps {
 
 type MainTab = 'OVERVIEW' | 'EXPLORER';
 type ExplorerSubTab = 'PARTNERS' | 'RULES' | 'BANK_ACCOUNTS' | 'LOGS';
+type OverviewDataFilter = 'ALL' | 'HAS_DATA' | 'EMPTY' | 'HAS_LOGS' | 'SHARED';
+type OverviewSortKey =
+  | 'BYTES_DESC'
+  | 'BYTES_ASC'
+  | 'NAME_ASC'
+  | 'PARTNERS_DESC'
+  | 'RULES_DESC'
+  | 'LOGS_DESC'
+  | 'BANKS_DESC';
 
 interface LogCleanupDialogState {
   company: Company;
@@ -160,6 +172,13 @@ export function FirebaseDataModal({
     getCachedFirebaseOverview()
   );
   const [loadingOverview, setLoadingOverview] = useState(false);
+
+  // Tab 1 Overview table filters & sort
+  const [overviewSearch, setOverviewSearch] = useState('');
+  const [overviewCreatorFilter, setOverviewCreatorFilter] = useState<string>('ALL');
+  const [overviewRegimeFilter, setOverviewRegimeFilter] = useState<'ALL' | AccountingRegime>('ALL');
+  const [overviewDataFilter, setOverviewDataFilter] = useState<OverviewDataFilter>('ALL');
+  const [overviewSort, setOverviewSort] = useState<OverviewSortKey>('BYTES_DESC');
 
   // Tab 2 Explorer state
   const [selectedCompanyId, setSelectedCompanyId] = useState<string>('');
@@ -291,6 +310,138 @@ export function FirebaseDataModal({
     if (!overview || !selectedCompanyId) return null;
     return overview.companies.find((c) => c.company.id === selectedCompanyId)?.company ?? null;
   }, [overview, selectedCompanyId]);
+
+  // Unique creators list for Admin filter dropdown in Tab 1
+  const overviewCreatorOptions = useMemo(() => {
+    if (!overview) return { emails: [] as string[], hasUnassigned: false };
+    const emailSet = new Set<string>();
+    let hasUnassigned = false;
+    for (const item of overview.companies) {
+      const creator = (item.company.createdBy || '').trim().toLowerCase();
+      if (creator) {
+        emailSet.add(creator);
+      } else {
+        hasUnassigned = true;
+      }
+    }
+    return {
+      emails: Array.from(emailSet).sort((a, b) => a.localeCompare(b)),
+      hasUnassigned,
+    };
+  }, [overview]);
+
+  const hasActiveOverviewFilters =
+    overviewSearch.trim().length > 0 ||
+    overviewCreatorFilter !== 'ALL' ||
+    overviewRegimeFilter !== 'ALL' ||
+    overviewDataFilter !== 'ALL' ||
+    overviewSort !== 'BYTES_DESC';
+
+  const resetOverviewFilters = () => {
+    setOverviewSearch('');
+    setOverviewCreatorFilter('ALL');
+    setOverviewRegimeFilter('ALL');
+    setOverviewDataFilter('ALL');
+    setOverviewSort('BYTES_DESC');
+  };
+
+  // Filtered & sorted companies list for Tab 1 breakdown table
+  const filteredOverviewCompanies = useMemo(() => {
+    if (!overview) return [] as CompanyCloudStats[];
+    const q = removeDiacritics(overviewSearch).trim().toLowerCase();
+
+    const matched = overview.companies.filter((row) => {
+      if (overviewRegimeFilter !== 'ALL' && row.company.cheDoKeToan !== overviewRegimeFilter) {
+        return false;
+      }
+      if (isAdmin && overviewCreatorFilter !== 'ALL') {
+        const creator = (row.company.createdBy || '').trim().toLowerCase();
+        if (overviewCreatorFilter === '__UNASSIGNED__') {
+          if (creator) return false;
+        } else if (creator !== overviewCreatorFilter) {
+          return false;
+        }
+      }
+      if (overviewDataFilter === 'HAS_DATA') {
+        if (
+          row.partnersCount === 0 &&
+          row.mappingRulesCount === 0 &&
+          row.reconciliationLogsCount === 0
+        ) {
+          return false;
+        }
+      } else if (overviewDataFilter === 'EMPTY') {
+        if (
+          row.partnersCount > 0 ||
+          row.mappingRulesCount > 0 ||
+          row.reconciliationLogsCount > 0
+        ) {
+          return false;
+        }
+      } else if (overviewDataFilter === 'HAS_LOGS') {
+        if (row.reconciliationLogsCount === 0) return false;
+      } else if (overviewDataFilter === 'SHARED') {
+        const sharedCount = (row.company.sharedWith || []).filter(
+          (e) => e && e !== row.company.createdBy
+        ).length;
+        if (sharedCount === 0) return false;
+      }
+
+      if (!q) return true;
+      const hay = removeDiacritics(
+        `${row.company.tenVietTat} ${row.company.tenCongTy} ${row.company.mst || ''} ${
+          row.company.cheDoKeToan
+        } ${row.company.createdBy || ''} ${(row.company.sharedWith || []).join(' ')}`
+      ).toLowerCase();
+      return hay.includes(q);
+    });
+
+    const sorted = [...matched];
+    sorted.sort((a, b) => {
+      switch (overviewSort) {
+        case 'BYTES_ASC':
+          return a.estimatedBytes - b.estimatedBytes;
+        case 'NAME_ASC':
+          return a.company.tenVietTat.localeCompare(b.company.tenVietTat, 'vi');
+        case 'PARTNERS_DESC':
+          return b.partnersCount - a.partnersCount || b.estimatedBytes - a.estimatedBytes;
+        case 'RULES_DESC':
+          return b.mappingRulesCount - a.mappingRulesCount || b.estimatedBytes - a.estimatedBytes;
+        case 'LOGS_DESC':
+          return (
+            b.reconciliationLogsCount - a.reconciliationLogsCount ||
+            b.estimatedBytes - a.estimatedBytes
+          );
+        case 'BANKS_DESC':
+          return b.bankAccountsCount - a.bankAccountsCount || b.estimatedBytes - a.estimatedBytes;
+        case 'BYTES_DESC':
+        default:
+          return b.estimatedBytes - a.estimatedBytes;
+      }
+    });
+    return sorted;
+  }, [
+    overview,
+    overviewSearch,
+    overviewCreatorFilter,
+    overviewRegimeFilter,
+    overviewDataFilter,
+    overviewSort,
+    isAdmin,
+  ]);
+
+  const filteredOverviewTotals = useMemo(() => {
+    return filteredOverviewCompanies.reduce(
+      (acc, r) => ({
+        bankAccounts: acc.bankAccounts + r.bankAccountsCount,
+        partners: acc.partners + r.partnersCount,
+        rules: acc.rules + r.mappingRulesCount,
+        logs: acc.logs + r.reconciliationLogsCount,
+        bytes: acc.bytes + r.estimatedBytes,
+      }),
+      { bankAccounts: 0, partners: 0, rules: 0, logs: 0, bytes: 0 }
+    );
+  }, [filteredOverviewCompanies]);
 
   // Bank account lookup map for resolving bankAccountId in Tab 2 Logs
   const bankAccountMap = useMemo(() => {
@@ -913,7 +1064,11 @@ export function FirebaseDataModal({
                     <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <h3 className="text-sm font-semibold text-slate-900">
-                          Phân bổ dữ liệu theo từng Công ty trên Firebase ({overview.companies.length})
+                          Phân bổ dữ liệu theo từng Công ty trên Firebase (
+                          {filteredOverviewCompanies.length !== overview.companies.length
+                            ? `${filteredOverviewCompanies.length}/${overview.companies.length}`
+                            : overview.companies.length}
+                          )
                         </h3>
                         <p className="text-[11px] text-slate-500 mt-0.5">
                           {isAdmin
@@ -923,6 +1078,118 @@ export function FirebaseDataModal({
                         </p>
                       </div>
                     </div>
+
+                    {/* Filter & Sort Toolbar */}
+                    {overview.companies.length > 0 && (
+                      <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center gap-2">
+                        {/* Search by name / MST / email */}
+                        <div className="relative flex-1 min-w-[200px] max-w-xs">
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type="text"
+                            value={overviewSearch}
+                            onChange={(e) => setOverviewSearch(e.target.value)}
+                            placeholder="Tìm tên viết tắt, tên công ty, MST, Gmail..."
+                            className="w-full h-8 pl-8 pr-7 text-xs text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600 placeholder:text-slate-400"
+                          />
+                          {overviewSearch && (
+                            <button
+                              type="button"
+                              onClick={() => setOverviewSearch('')}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                              aria-label="Xóa từ khóa tìm kiếm"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Creator filter (Admin only) */}
+                        {isAdmin && (
+                          <div className="inline-flex items-center gap-1.5">
+                            <Filter className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <select
+                              value={overviewCreatorFilter}
+                              onChange={(e) => setOverviewCreatorFilter(e.target.value)}
+                              className="h-8 px-2.5 text-xs text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600 max-w-[210px]"
+                              title="Lọc theo Gmail người tạo công ty"
+                            >
+                              <option value="ALL">Tất cả người tạo</option>
+                              {overviewCreatorOptions.emails.map((email) => (
+                                <option key={email} value={email}>
+                                  {email}
+                                </option>
+                              ))}
+                              {overviewCreatorOptions.hasUnassigned && (
+                                <option value="__UNASSIGNED__">Chưa gán (Cũ)</option>
+                              )}
+                            </select>
+                          </div>
+                        )}
+
+                        {/* Accounting Regime filter */}
+                        <select
+                          value={overviewRegimeFilter}
+                          onChange={(e) =>
+                            setOverviewRegimeFilter(e.target.value as 'ALL' | AccountingRegime)
+                          }
+                          className="h-8 px-2.5 text-xs text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                          title="Lọc theo chế độ kế toán"
+                        >
+                          <option value="ALL">Mọi CĐKT</option>
+                          <option value="TT133">TT133</option>
+                          <option value="TT200">TT200</option>
+                          <option value="TT99">TT99</option>
+                        </select>
+
+                        {/* Data presence filter */}
+                        <select
+                          value={overviewDataFilter}
+                          onChange={(e) =>
+                            setOverviewDataFilter(e.target.value as OverviewDataFilter)
+                          }
+                          className="h-8 px-2.5 text-xs text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                          title="Lọc theo tình trạng dữ liệu"
+                        >
+                          <option value="ALL">Tất cả trạng thái</option>
+                          <option value="HAS_DATA">Có dữ liệu (ĐT/QT/NK)</option>
+                          <option value="EMPTY">Trống (0 ĐT · 0 QT · 0 NK)</option>
+                          <option value="HAS_LOGS">Có nhật ký đối chiếu</option>
+                          <option value="SHARED">Đang chia sẻ Gmail</option>
+                        </select>
+
+                        {/* Sort selector */}
+                        <div className="inline-flex items-center gap-1.5 ml-auto">
+                          <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <select
+                            value={overviewSort}
+                            onChange={(e) => setOverviewSort(e.target.value as OverviewSortKey)}
+                            className="h-8 px-2.5 text-xs text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                            title="Sắp xếp bảng thống kê"
+                          >
+                            <option value="BYTES_DESC">Dung lượng: Cao → Thấp</option>
+                            <option value="BYTES_ASC">Dung lượng: Thấp → Cao</option>
+                            <option value="NAME_ASC">Tên viết tắt: A → Z</option>
+                            <option value="PARTNERS_DESC">Số Đối tượng nhiều nhất</option>
+                            <option value="RULES_DESC">Số Quy tắc nhiều nhất</option>
+                            <option value="LOGS_DESC">Nhật ký kỳ nhiều nhất</option>
+                            <option value="BANKS_DESC">Số TK NH nhiều nhất</option>
+                          </select>
+                        </div>
+
+                        {hasActiveOverviewFilters && (
+                          <button
+                            type="button"
+                            onClick={resetOverviewFilters}
+                            className="inline-flex items-center gap-1 h-8 px-2.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors"
+                            title="Đặt lại toàn bộ bộ lọc và sắp xếp mặc định"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            Xóa lọc
+                          </button>
+                        )}
+                      </div>
+                    )}
 
                     <div className="overflow-x-auto">
                       <table className="w-full text-left border-collapse text-xs">
@@ -972,8 +1239,27 @@ export function FirebaseDataModal({
                                   : 'Bạn chưa tạo công ty nào và chưa được Quản trị viên chia sẻ công ty nào.'}
                               </td>
                             </tr>
+                          ) : filteredOverviewCompanies.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={isAdmin ? 10 : 9}
+                                className="py-10 text-center text-slate-500"
+                              >
+                                <div className="flex flex-col items-center gap-2">
+                                  <span>Không tìm thấy công ty nào khớp bộ lọc hiện tại.</span>
+                                  <button
+                                    type="button"
+                                    onClick={resetOverviewFilters}
+                                    className="inline-flex items-center gap-1 h-7 px-3 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md transition-colors"
+                                  >
+                                    <RotateCcw className="w-3 h-3" />
+                                    Xóa bộ lọc
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
                           ) : (
-                            overview.companies.map((row) => {
+                            filteredOverviewCompanies.map((row) => {
                               const sharePercent =
                                 overview.estimatedTotalBytes > 0
                                   ? (row.estimatedBytes / overview.estimatedTotalBytes) * 100
@@ -1121,6 +1407,44 @@ export function FirebaseDataModal({
                             })
                           )}
                         </tbody>
+                        {filteredOverviewCompanies.length > 0 &&
+                          filteredOverviewCompanies.length !== overview.companies.length && (
+                            <tfoot className="bg-slate-50/90 border-t border-slate-200 text-xs font-semibold text-slate-800">
+                              <tr>
+                                <td
+                                  colSpan={isAdmin ? 3 : 2}
+                                  className="py-2.5 px-3.5 text-slate-700"
+                                >
+                                  Tổng nhóm đang lọc ({filteredOverviewCompanies.length} công ty)
+                                </td>
+                                <td className="py-2.5 px-2.5 text-right tabular-nums">
+                                  {filteredOverviewTotals.bankAccounts.toLocaleString('vi-VN')}
+                                </td>
+                                <td className="py-2.5 px-2.5 text-right tabular-nums">
+                                  {filteredOverviewTotals.partners.toLocaleString('vi-VN')}
+                                </td>
+                                <td className="py-2.5 px-2.5 text-right tabular-nums">
+                                  {filteredOverviewTotals.rules.toLocaleString('vi-VN')}
+                                </td>
+                                <td className="py-2.5 px-2.5 text-right tabular-nums">
+                                  {filteredOverviewTotals.logs.toLocaleString('vi-VN')}
+                                </td>
+                                <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">
+                                  {formatByteSize(filteredOverviewTotals.bytes)}
+                                </td>
+                                <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">
+                                  {(overview.estimatedTotalBytes > 0
+                                    ? (filteredOverviewTotals.bytes /
+                                        overview.estimatedTotalBytes) *
+                                      100
+                                    : 0
+                                  ).toLocaleString('vi-VN', { maximumFractionDigits: 1 })}
+                                  %
+                                </td>
+                                <td className="py-2.5 px-3.5" />
+                              </tr>
+                            </tfoot>
+                          )}
                       </table>
                     </div>
                   </div>
