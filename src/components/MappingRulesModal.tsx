@@ -6,6 +6,7 @@ import {
   RotateCcw,
   Search,
   Sliders,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -21,6 +22,7 @@ import type { MappingRuleInput } from '../services/storage/interfaces';
 import { removeDiacritics } from '../utils/normalizeVN';
 import { DEFAULT_KEYWORD_CONFIGS } from '../utils/reconciliationEngine';
 import { validateKeywordRulePattern } from '../utils/invoiceExtractor';
+import { buildAutoPartnerKeywordRules } from '../utils/partnerKeywordGenerator';
 import { RulesExcelActions, type RulesImportMode } from './RulesExcelActions';
 
 interface MappingRulesModalProps {
@@ -57,6 +59,7 @@ export function MappingRulesModal({
   const [error, setError] = useState('');
   const [cleanupNotice, setCleanupNotice] = useState('');
   const [cleaningInvalid, setCleaningInvalid] = useState(false);
+  const [generatingAutoRules, setGeneratingAutoRules] = useState(false);
   const [tier1SavedNotice, setTier1SavedNotice] = useState('');
 
   const partnerMap = useMemo(() => {
@@ -173,6 +176,46 @@ export function MappingRulesModal({
           }.`
         : `Đã nhập khẩu thành công ${savedCount} quy tắc tự học từ file Excel.`
     );
+  };
+
+  const handleAutoGenerateFromPartners = async () => {
+    if (partners.length === 0) {
+      setError('Chưa có đối tượng KH/NCC nào trong danh mục công ty để tạo từ khóa.');
+      return;
+    }
+    setGeneratingAutoRules(true);
+    setError('');
+    setCleanupNotice('');
+    try {
+      const generated = buildAutoPartnerKeywordRules({
+        allPartners: partners,
+        existingRules: rules,
+        company,
+      });
+      if (generated.newRules.length === 0) {
+        setCleanupNotice(
+          `Kho quy tắc đã có đủ từ khóa cho danh mục hiện tại (${generated.skippedExistingCount} từ khóa đã tồn tại${
+            generated.skippedAmbiguousCount > 0
+              ? `, bỏ qua ${generated.skippedAmbiguousCount} từ khóa trùng giữa nhiều đối tượng`
+              : ''
+          }).`
+        );
+        return;
+      }
+      const saved = await ruleRepo.bulkUpsertRules(company.id, generated.newRules);
+      await onRulesChanged();
+      setCleanupNotice(
+        `Đã tự động tạo ${saved} từ khóa mới cho ${generated.partnersCoveredCount} đối tượng KH/NCC${
+          generated.skippedExistingCount > 0
+            ? ` (giữ nguyên ${generated.skippedExistingCount} từ khóa đã có)`
+            : ''
+        }.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể tự tạo từ khóa từ danh mục đối tượng.');
+    } finally {
+      setGeneratingAutoRules(false);
+    }
   };
 
   const updateTier1Item = (index: number, patch: Partial<KeywordCategoryConfig>) => {
@@ -372,21 +415,35 @@ export function MappingRulesModal({
                     />
                   </div>
 
-                  <RulesExcelActions
-                    company={company}
-                    rules={rules}
-                    partners={partners}
-                    disabled={cleaningInvalid}
-                    onConfirmImport={handleImportRulesFromExcel}
-                    onExportSuccess={(msg) => {
-                      setError('');
-                      setCleanupNotice(msg);
-                    }}
-                    onError={(err, fallback) => {
-                      setCleanupNotice('');
-                      setError(err instanceof Error ? err.message : fallback);
-                    }}
-                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={generatingAutoRules || cleaningInvalid || partners.length === 0}
+                      onClick={() => void handleAutoGenerateFromPartners()}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 border border-indigo-200 rounded-md whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      {generatingAutoRules
+                        ? 'Đang tạo từ khóa...'
+                        : `Tự tạo từ DM (${partners.length} ĐT)`}
+                    </button>
+
+                    <RulesExcelActions
+                      company={company}
+                      rules={rules}
+                      partners={partners}
+                      disabled={cleaningInvalid || generatingAutoRules}
+                      onConfirmImport={handleImportRulesFromExcel}
+                      onExportSuccess={(msg) => {
+                        setError('');
+                        setCleanupNotice(msg);
+                      }}
+                      onError={(err, fallback) => {
+                        setCleanupNotice('');
+                        setError(err instanceof Error ? err.message : fallback);
+                      }}
+                    />
+                  </div>
                 </div>
 
                 <div className="border border-slate-200 rounded-lg overflow-hidden">

@@ -142,9 +142,15 @@ export type MatchTier =
   | 'TIER1_NON_INVOICE'
   | 'TIER2_EXACT_1_1'
   | 'TIER2_AMBIGUOUS_AMOUNT'
+  | 'TIER2_VARIANCE_SUGGESTED'
   | 'TIER3_BATCH_CONFIRMED'
   | 'TIER3_BATCH_SUGGESTED'
   | 'UNMATCHED';
+
+export type VarianceKind =
+  | 'FEE_OR_ROUNDING'
+  | 'PARTIAL_PAYMENT'
+  | 'INCOMPLETE_INVOICE_LIST';
 
 export type PartnerMatchSource =
   | 'MST_INVOICE'     // Priority 1: Green - High
@@ -173,11 +179,18 @@ export interface ReconciledRow {
   nonInvoiceCategory?: NonInvoiceCategory;
   matchedInvoices: InvoiceRecord[];
   suggestedBatchInvoices?: InvoiceRecord[];
+  suggestedBatchVariance?: number;
+  suggestedVarianceInvoices?: InvoiceRecord[];
+  varianceKind?: VarianceKind;
+  varianceAmount?: number;
+  missingInvoiceNumbers?: string[];
   ambiguousInvoiceCandidates?: InvoiceRecord[];
+  unmatchedReason?: string;
   matchNote: string;
 
   // Extracted statement metadata (Feature 1 & 2)
   counterpartyHint?: string;
+  extractedMst?: string;
   extractedInvoiceNumbers?: string[];
   isContractNotInvoice?: boolean;
   isInstallmentHint?: boolean;

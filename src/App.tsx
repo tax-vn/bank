@@ -46,8 +46,10 @@ import { detectBankStatementStructure, parseBankAmount } from './utils/bankState
 import {
   computeValidationSummary,
   confirmBatchMatchOnRow,
+  confirmVarianceMatchOnRow,
   DEFAULT_KEYWORD_CONFIGS,
   dismissAmbiguousInvoiceOnRow,
+  dismissVarianceMatchOnRow,
   extractBulkRuleCandidates,
   loadTier1KeywordConfigs,
   reassignPartnerAndResyncInvoices,
@@ -61,6 +63,7 @@ import {
   deriveSafeKeywordPattern,
   validateKeywordRulePattern,
 } from './utils/invoiceExtractor';
+import { buildAutoPartnerKeywordRules } from './utils/partnerKeywordGenerator';
 import { CompanySwitcher } from './components/CompanySwitcher';
 import { CompanyManagerModal, type ManagerTab } from './components/CompanyManagerModal';
 import { BackupRestoreModal } from './components/BackupRestoreModal';
@@ -344,11 +347,28 @@ export default function App() {
           throw new Error('Tệp danh mục đối tượng từ Google Drive không có dữ liệu hợp lệ.');
         }
         await repos.partnerRepo.bulkUpsert(activeCompany.id, parsed);
-        const pts = await repos.partnerRepo.listByCompany(activeCompany.id);
+        const [pts, existingRules] = await Promise.all([
+          repos.partnerRepo.listByCompany(activeCompany.id),
+          repos.ruleRepo.listByCompany(activeCompany.id),
+        ]);
+        const generated = buildAutoPartnerKeywordRules({
+          allPartners: pts,
+          targetPartnerCodes: parsed.map((p) => p.maDoiTuong),
+          existingRules,
+          company: activeCompany,
+        });
+        if (generated.newRules.length > 0) {
+          await repos.ruleRepo.bulkUpsertRules(activeCompany.id, generated.newRules);
+        }
+        const latestRules =
+          generated.newRules.length > 0
+            ? await repos.ruleRepo.listByCompany(activeCompany.id)
+            : existingRules;
         setPartners(pts);
+        setRules(latestRules);
       }
     },
-    [activeCompany, repos.partnerRepo]
+    [activeCompany, repos.partnerRepo, repos.ruleRepo]
   );
 
   // Strict Data Isolation when switching company
@@ -437,6 +457,9 @@ export default function App() {
           keywordConfigs: loadTier1KeywordConfigs(bundle.company.id),
           companyShortName: bundle.company.tenVietTat,
           companyFullName: bundle.company.tenCongTy,
+          companyMst: bundle.company.mst,
+          companyBankAccounts: bks,
+          currentBankAccountNumber: bundle.bankAccount.soTaiKhoan,
         });
         setSessionInvoices(mergedInvoices);
         setReconciledRows(reconciled);
@@ -506,6 +529,9 @@ export default function App() {
       keywordConfigs,
       companyShortName: activeCompany.tenVietTat,
       companyFullName: activeCompany.tenCongTy,
+      companyMst: activeCompany.mst,
+      companyBankAccounts: bankAccounts,
+      currentBankAccountNumber: selectedBankAccount.soTaiKhoan,
     });
 
     setSessionInvoices(mergedInvoices);
@@ -549,6 +575,14 @@ export default function App() {
 
   const handleDismissAmbiguousInvoice = (rowId: string) => {
     setReconciledRows((prev) => dismissAmbiguousInvoiceOnRow(prev, rowId));
+  };
+
+  const handleConfirmVarianceMatch = (rowId: string) => {
+    setReconciledRows((prev) => confirmVarianceMatchOnRow(prev, rowId, partners));
+  };
+
+  const handleDismissVarianceMatch = (rowId: string) => {
+    setReconciledRows((prev) => dismissVarianceMatchOnRow(prev, rowId));
   };
 
   const handleAssignPartnerToRow = async (params: {
@@ -673,34 +707,49 @@ export default function App() {
       });
     }
 
-    if (params.saveAsRule && targetRow) {
-      const stk = targetRow.counterpartyAccount.trim();
-      const core = deriveSafeKeywordPattern({
-        counterpartyHint: targetRow.counterpartyHint,
-        partnerName: created.tenDoiTuong,
-        counterpartyName: targetRow.counterpartyName,
-        companyShortName: activeCompany.tenVietTat,
-        companyFullName: activeCompany.tenCongTy,
-      });
-      if (stk.length >= 6) {
-        await repos.ruleRepo.upsertRule({
-          companyId: activeCompany.id,
-          pattern: stk,
-          matchType: 'COUNTERPARTY_STK',
-          maDoiTuong: created.maDoiTuong,
-          tkNoGoiY: targetRow.tkNo,
-          tkCoGoiY: targetRow.tkCo,
+    if (params.saveAsRule) {
+      if (targetRow) {
+        const stk = targetRow.counterpartyAccount.trim();
+        const core = deriveSafeKeywordPattern({
+          counterpartyHint: targetRow.counterpartyHint,
+          partnerName: created.tenDoiTuong,
+          counterpartyName: targetRow.counterpartyName,
+          companyShortName: activeCompany.tenVietTat,
+          companyFullName: activeCompany.tenCongTy,
         });
-      } else if (core.length >= 2) {
-        await repos.ruleRepo.upsertRule({
-          companyId: activeCompany.id,
-          pattern: core,
-          matchType: 'KEYWORD',
-          maDoiTuong: created.maDoiTuong,
-          tkNoGoiY: targetRow.tkNo,
-          tkCoGoiY: targetRow.tkCo,
-        });
+        if (stk.length >= 6) {
+          await repos.ruleRepo.upsertRule({
+            companyId: activeCompany.id,
+            pattern: stk,
+            matchType: 'COUNTERPARTY_STK',
+            maDoiTuong: created.maDoiTuong,
+            tkNoGoiY: targetRow.tkNo,
+            tkCoGoiY: targetRow.tkCo,
+          });
+        } else if (core.length >= 2) {
+          await repos.ruleRepo.upsertRule({
+            companyId: activeCompany.id,
+            pattern: core,
+            matchType: 'KEYWORD',
+            maDoiTuong: created.maDoiTuong,
+            tkNoGoiY: targetRow.tkNo,
+            tkCoGoiY: targetRow.tkCo,
+          });
+        }
       }
+
+      // Bổ sung tự động từ khóa chuẩn hóa từ tên đối tượng mới (không ghi đè quy tắc vừa lưu)
+      const currentRules = await repos.ruleRepo.listByCompany(activeCompany.id);
+      const autoGenerated = buildAutoPartnerKeywordRules({
+        allPartners: updatedPartners,
+        targetPartnerCodes: [created.maDoiTuong],
+        existingRules: currentRules,
+        company: activeCompany,
+      });
+      if (autoGenerated.newRules.length > 0) {
+        await repos.ruleRepo.bulkUpsertRules(activeCompany.id, autoGenerated.newRules);
+      }
+
       const updatedRules = await repos.ruleRepo.listByCompany(activeCompany.id);
       setRules(updatedRules);
     }
@@ -1152,8 +1201,12 @@ export default function App() {
               await loadCompanySubData(activeCompany.id, acc.id);
             }}
             onPartnersUpdated={async () => {
-              const pts = await repos.partnerRepo.listByCompany(activeCompany.id);
+              const [pts, rls] = await Promise.all([
+                repos.partnerRepo.listByCompany(activeCompany.id),
+                repos.ruleRepo.listByCompany(activeCompany.id),
+              ]);
               setPartners(pts);
+              setRules(rls);
             }}
             onStatementFileLoaded={(data) => setStatementFile(data)}
             onBuyInvoiceFileLoaded={(data) => setBuyInvoiceFile(data)}
@@ -1190,6 +1243,8 @@ export default function App() {
             onConfirmBatchMatch={handleConfirmBatchMatch}
             onSelectAmbiguousInvoice={handleSelectAmbiguousInvoice}
             onDismissAmbiguousInvoice={handleDismissAmbiguousInvoice}
+            onConfirmVarianceMatch={handleConfirmVarianceMatch}
+            onDismissVarianceMatch={handleDismissVarianceMatch}
             onAssignPartnerToRow={handleAssignPartnerToRow}
             onCreateNewPartnerForRow={handleCreateNewPartnerForRow}
             onApplyPartnerToSimilarRows={handleApplyPartnerToSimilarRows}

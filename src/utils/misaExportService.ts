@@ -254,6 +254,14 @@ function buildReconciliationReportSheet(
     if (row.taxRiskWarning) statusParts.push('CẢNH BÁO: Rủi ro khấu trừ thuế');
     if (row.needsPartnerReview) statusParts.push('Cần duyệt mã gợi ý');
     if (row.matchTier === 'TIER2_AMBIGUOUS_AMOUNT') statusParts.push('Trùng tiền — Chờ chọn đúng HĐ');
+    if (row.matchTier === 'TIER2_VARIANCE_SUGGESTED')
+      statusParts.push(
+        row.varianceKind === 'PARTIAL_PAYMENT'
+          ? 'Gợi ý trả 1 phần — Chờ duyệt'
+          : row.varianceKind === 'INCOMPLETE_INVOICE_LIST'
+          ? 'Gợi ý khớp thiếu HĐ — Chờ duyệt'
+          : 'Gợi ý lệch phí/làm tròn — Chờ duyệt'
+      );
     if (row.matchTier === 'TIER3_BATCH_SUGGESTED') statusParts.push('Chờ xác nhận khớp gộp');
     const statusText = statusParts.length > 0 ? statusParts.join(' | ') : 'Hợp lệ';
 

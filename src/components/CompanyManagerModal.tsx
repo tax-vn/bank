@@ -5,6 +5,7 @@ import {
   History,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   Upload,
   Users,
@@ -22,6 +23,7 @@ import { useStorage } from '../contexts/StorageContext';
 import { normalizeEmail } from '../services/firebase/allowedUsersRepo';
 import { parsePartnerListFromRows, readExcelOrCsvFile } from '../utils/excelParsers';
 import { formatCurrencyVN, removeDiacritics } from '../utils/normalizeVN';
+import { buildAutoPartnerKeywordRules } from '../utils/partnerKeywordGenerator';
 
 export type ManagerTab = 'COMPANIES' | 'BANK_ACCOUNTS' | 'PARTNERS' | 'LOGS';
 
@@ -49,7 +51,7 @@ export function CompanyManagerModal({
     isAdmin,
     allowedUser,
     workspaceName,
-    repos: { companyRepo, bankAccountRepo, partnerRepo, logRepo },
+    repos: { companyRepo, bankAccountRepo, partnerRepo, ruleRepo, logRepo },
   } = useStorage();
   const isCloud = storageMode === 'CLOUD';
   const currentEmail = normalizeEmail(allowedUser?.email || '');
@@ -82,6 +84,8 @@ export function CompanyManagerModal({
   const [partners, setPartners] = useState<Partner[]>([]);
   const [partnerQuery, setPartnerQuery] = useState('');
   const [importMode, setImportMode] = useState<'UPSERT' | 'REPLACE'>('UPSERT');
+  const [autoGenKeywords, setAutoGenKeywords] = useState(true);
+  const [generatingKeywords, setGeneratingKeywords] = useState(false);
   const [newPartnerCode, setNewPartnerCode] = useState('');
   const [newPartnerMst, setNewPartnerMst] = useState('');
   const [newPartnerName, setNewPartnerName] = useState('');
@@ -280,6 +284,32 @@ export function CompanyManagerModal({
     setNotice('Đã xóa tài khoản ngân hàng.');
   };
 
+  const runAutoGeneratePartnerKeywords = async (
+    company: Company,
+    targetPartnerCodes?: string[]
+  ): Promise<{ saved: number; partnersCovered: number; skippedExisting: number; skippedAmbiguous: number }> => {
+    const [allPts, existingRules] = await Promise.all([
+      partnerRepo.listByCompany(company.id),
+      ruleRepo.listByCompany(company.id),
+    ]);
+    const generated = buildAutoPartnerKeywordRules({
+      allPartners: allPts,
+      targetPartnerCodes,
+      existingRules,
+      company,
+    });
+    let saved = 0;
+    if (generated.newRules.length > 0) {
+      saved = await ruleRepo.bulkUpsertRules(company.id, generated.newRules);
+    }
+    return {
+      saved,
+      partnersCovered: generated.partnersCoveredCount,
+      skippedExisting: generated.skippedExistingCount,
+      skippedAmbiguous: generated.skippedAmbiguousCount,
+    };
+  };
+
   const handleImportPartnerFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !activeCompany) return;
@@ -297,19 +327,66 @@ export function CompanyManagerModal({
           ? await partnerRepo.replaceAll(activeCompany.id, parsed)
           : await partnerRepo.bulkUpsert(activeCompany.id, parsed);
 
+      let keywordSummary = '';
+      if (autoGenKeywords) {
+        const kwRes = await runAutoGeneratePartnerKeywords(
+          activeCompany,
+          importMode === 'REPLACE' ? undefined : parsed.map((p) => p.maDoiTuong)
+        );
+        if (kwRes.saved > 0) {
+          keywordSummary = ` Tự động tạo ${kwRes.saved} từ khóa nhận diện cho ${kwRes.partnersCovered} đối tượng${
+            kwRes.skippedExisting > 0 ? ` (giữ nguyên ${kwRes.skippedExisting} từ khóa đã có)` : ''
+          }.`;
+        } else {
+          keywordSummary = ' Bộ từ khóa đối chiếu của các đối tượng này đã đầy đủ.';
+        }
+      }
+
       await refreshActiveCompanySubdata(activeCompany.id);
       await onDataChanged(activeCompany.id);
       setNotice(
-        importMode === 'REPLACE'
+        (importMode === 'REPLACE'
           ? `Đã thay thế toàn bộ danh mục với ${count} đối tượng.`
           : `Đã cập nhật bổ sung (Upsert) ${count} đối tượng vào ${
               isCloud ? workspaceName : 'IndexedDB cục bộ'
-            }.`
+            }.`) + keywordSummary
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Lỗi đọc file danh mục đối tượng.');
     } finally {
       if (partnerFileRef.current) partnerFileRef.current.value = '';
+    }
+  };
+
+  const handleGenerateKeywordsForExistingPartners = async () => {
+    if (!activeCompany || partners.length === 0) return;
+    setGeneratingKeywords(true);
+    setError('');
+    setNotice('');
+    try {
+      const kwRes = await runAutoGeneratePartnerKeywords(activeCompany);
+      await onDataChanged(activeCompany.id);
+      if (kwRes.saved > 0) {
+        setNotice(
+          `Đã tự động tạo ${kwRes.saved} từ khóa nhận diện mới cho ${kwRes.partnersCovered} đối tượng KH/NCC${
+            kwRes.skippedExisting > 0 ? ` (giữ nguyên ${kwRes.skippedExisting} từ khóa đã có` : ''
+          }${
+            kwRes.skippedAmbiguous > 0
+              ? `${kwRes.skippedExisting > 0 ? ', ' : ' ('}bỏ qua ${kwRes.skippedAmbiguous} từ khóa trùng tên)`
+              : kwRes.skippedExisting > 0
+              ? ')'
+              : ''
+          }.`
+        );
+      } else {
+        setNotice(
+          `Không có từ khóa mới cần tạo thêm (${kwRes.skippedExisting} từ khóa đã tồn tại trong kho quy tắc).`
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Lỗi khi tự động tạo từ khóa cho danh mục.');
+    } finally {
+      setGeneratingKeywords(false);
     }
   };
 
@@ -322,7 +399,7 @@ export function CompanyManagerModal({
       setError('Vui lòng nhập Mã đối tượng và Tên đối tượng.');
       return;
     }
-    await partnerRepo.upsertPartner({
+    const savedPartner = await partnerRepo.upsertPartner({
       companyId: activeCompany.id,
       maDoiTuong: newPartnerCode,
       mst: newPartnerMst,
@@ -330,13 +407,20 @@ export function CompanyManagerModal({
       loai: newPartnerType,
       diaChi: newPartnerAddress,
     });
+    let kwNote = '';
+    if (autoGenKeywords) {
+      const kwRes = await runAutoGeneratePartnerKeywords(activeCompany, [savedPartner.maDoiTuong]);
+      if (kwRes.saved > 0) {
+        kwNote = ` và tự động tạo ${kwRes.saved} từ khóa đối chiếu`;
+      }
+    }
     setNewPartnerCode('');
     setNewPartnerMst('');
     setNewPartnerName('');
     setNewPartnerAddress('');
     await refreshActiveCompanySubdata(activeCompany.id);
     await onDataChanged(activeCompany.id);
-    setNotice('Đã lưu đối tượng vào danh mục công ty.');
+    setNotice(`Đã lưu đối tượng vào danh mục công ty${kwNote}.`);
   };
 
   const handleDeletePartner = async (id: string) => {
@@ -840,54 +924,79 @@ export function CompanyManagerModal({
           {tab === 'PARTNERS' && activeCompany && (
             <div className="space-y-5">
               {/* Sync Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-4 p-4 bg-slate-50 border border-slate-200 rounded-lg">
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    Đồng bộ Danh mục Đối tượng (MISA AMIS / MISA SME / Smart Pro DMDT)
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Tự nhận diện cột danh mục xuất từ MISA AMIS, MISA SME và Smart Pro (MA_DT, TEN_DT, MA_SO_THUE, TK_CONG_NO). Chỉ cần nạp 1 lần cho mỗi công ty.
-                  </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <div className="flex items-center gap-1 p-0.5 bg-slate-200/70 rounded-md text-xs">
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      Đồng bộ Danh mục Đối tượng (MISA AMIS / MISA SME / Smart Pro DMDT)
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Tự nhận diện cột danh mục xuất từ MISA AMIS, MISA SME và Smart Pro (MA_DT, TEN_DT, MA_SO_THUE, TK_CONG_NO). Chỉ cần nạp 1 lần cho mỗi công ty.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="flex items-center gap-1 p-0.5 bg-slate-200/70 rounded-md text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setImportMode('UPSERT')}
+                        className={`px-2.5 py-1 rounded font-medium transition-colors ${
+                          importMode === 'UPSERT'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        Cập nhật bổ sung (Upsert)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setImportMode('REPLACE')}
+                        className={`px-2.5 py-1 rounded font-medium transition-colors ${
+                          importMode === 'REPLACE'
+                            ? 'bg-white text-red-700 shadow-xs'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        Thay thế toàn bộ
+                      </button>
+                    </div>
+                    <input
+                      ref={partnerFileRef}
+                      type="file"
+                      accept=".xlsx,.xls,.csv"
+                      onChange={handleImportPartnerFile}
+                      className="hidden"
+                    />
                     <button
                       type="button"
-                      onClick={() => setImportMode('UPSERT')}
-                      className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                        importMode === 'UPSERT'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600'
-                      }`}
+                      onClick={() => partnerFileRef.current?.click()}
+                      className="flex items-center gap-1.5 h-8 px-3.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap shrink-0"
                     >
-                      Cập nhật bổ sung (Upsert)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setImportMode('REPLACE')}
-                      className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                        importMode === 'REPLACE'
-                          ? 'bg-white text-red-700 shadow-xs'
-                          : 'text-slate-600'
-                      }`}
-                    >
-                      Thay thế toàn bộ
+                      <Upload className="w-3.5 h-3.5" />
+                      Nạp file Excel đối tượng
                     </button>
                   </div>
-                  <input
-                    ref={partnerFileRef}
-                    type="file"
-                    accept=".xlsx,.xls,.csv"
-                    onChange={handleImportPartnerFile}
-                    className="hidden"
-                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-slate-200/80">
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={autoGenKeywords}
+                      onChange={(e) => setAutoGenKeywords(e.target.checked)}
+                      className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                    />
+                    <span>
+                      Tự động tạo bộ từ khóa nhận diện cho từng KH / NCC khi nạp hoặc thêm đối tượng (lọc trùng toàn danh mục, không ghi đè quy tắc đã có)
+                    </span>
+                  </label>
                   <button
                     type="button"
-                    onClick={() => partnerFileRef.current?.click()}
-                    className="flex items-center gap-1.5 h-8 px-3.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap shrink-0"
+                    disabled={generatingKeywords || partners.length === 0}
+                    onClick={() => void handleGenerateKeywordsForExistingPartners()}
+                    className="inline-flex items-center gap-1.5 h-7 px-3 text-xs font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 border border-indigo-200 rounded-md whitespace-nowrap shrink-0 transition-colors"
                   >
-                    <Upload className="w-3.5 h-3.5" />
-                    Nạp file Excel đối tượng
+                    <Sparkles className="w-3.5 h-3.5" />
+                    {generatingKeywords ? 'Đang tạo từ khóa...' : 'Tự tạo từ khóa cho danh mục hiện tại'}
                   </button>
                 </div>
               </div>

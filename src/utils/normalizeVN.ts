@@ -9,46 +9,104 @@ export function removeDiacritics(raw: unknown): string {
 
 const NOISE_PHRASES = [
   'DOANH NGHIEP TU NHAN',
+  'HO KINH DOANH CA THE',
+  'HO KINH DOANH',
   'MOT THANH VIEN',
   'XUAT NHAP KHAU',
+  'CORPORATION',
   'THUONG MAI',
+  'CHI NHANH',
   'SAN XUAT',
   'CO PHAN',
   'DICH VU',
   'CONG TY',
+  'COMPANY',
+  'LIMITED',
+  'CO LTD',
   'DNTN',
   'TNHH',
+  'CORP',
   'CTY',
   'MTV',
   'XNK',
+  'HKD',
+  'JSC',
+  'LTD',
+  'LLC',
+  'PTE',
+  'INC',
   'CP',
   'TM',
   'DV',
   'SX',
 ];
 
+const GEO_SUFFIX_RE =
+  /\s+(?:TAI\s+(?:TP\s*HCM|TPHCM|HO\s+CHI\s+MINH|HA\s+NOI|DA\s+NANG|BINH\s+DUONG|DONG\s+NAI|HAI\s+PHONG|CAN\s+THO)|TP\s*HCM|TPHCM|VIET\s+NAM|VIETNAM|VN)$/i;
+
 /**
- * Chuẩn hóa tên doanh nghiệp Việt Nam về "tên lõi":
- * - Chữ hoa không dấu
+ * Gom các cụm chữ cái viết rời cách nhau bởi dấu cách đơn (VD: "U S A" -> "USA", "T P P" -> "TPP", "T N H H" -> "TNHH").
+ */
+export function collapseSpacedInitials(upperText: string): string {
+  if (!upperText) return '';
+  return upperText.replace(
+    /(^|\s)([A-Z](?:\s+[A-Z]){1,})(?=\s|$)/g,
+    (_m, lead: string, seq: string) => `${lead}${seq.replace(/\s+/g, '')}`
+  );
+}
+
+/**
+ * Chuẩn hóa tên doanh nghiệp Việt Nam & Quốc tế về "tên lõi":
+ * - Chữ hoa không dấu, gom chữ cái tách rời
  * - Xóa ký tự đặc biệt
- * - Loại bỏ các từ nhiễu pháp lý / ngành nghề chung
+ * - Loại bỏ các từ nhiễu pháp lý / ngành nghề chung (VN & tiếng Anh, HKD, Chi nhánh)
  */
 export function normalizeCompanyName(raw: unknown): string {
-  const upper = removeDiacritics(raw)
+  const baseUpper = removeDiacritics(raw)
     .toUpperCase()
     .replace(/[^A-Z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
-  if (!upper) return '';
+  if (!baseUpper) return '';
 
-  let cleaned = ` ${upper} `;
+  const collapsed = collapseSpacedInitials(baseUpper);
+  let cleaned = ` ${collapsed} `;
   for (const phrase of NOISE_PHRASES) {
     const re = new RegExp(`\\s${phrase}\\s`, 'g');
-    cleaned = cleaned.replace(re, ' ');
+    const candidate = cleaned.replace(re, ' ');
+    if (candidate.trim().length >= 2) {
+      cleaned = candidate;
+    }
   }
 
   return cleaned.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Bỏ hậu tố địa lý/quốc gia ở cuối tên lõi (VD: "YUSEN LOGISTICS VIET NAM TAI TPHCM" -> "YUSEN LOGISTICS")
+ * Chỉ rút gọn nếu phần còn lại >= 4 ký tự.
+ */
+export function stripCompanyGeoSuffix(coreName: string): string {
+  let result = coreName.trim();
+  for (let i = 0; i < 3; i++) {
+    const next = result.replace(GEO_SUFFIX_RE, '').trim();
+    if (!next || next === result || next.replace(/\s+/g, '').length < 4) break;
+    result = next;
+  }
+  return result;
+}
+
+/**
+ * Tạo chuỗi chữ cái đầu (Acronym) từ tên lõi (VD: "AN BINH GROUP" -> "ABG").
+ */
+export function buildCompanyAcronym(coreName: string): string {
+  const tokens = coreName
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && /[A-Z]/.test(t));
+  if (tokens.length < 3) return '';
+  return tokens.map((t) => t[0]).join('');
 }
 
 export function normalizeTextUpper(raw: unknown): string {
@@ -269,6 +327,15 @@ export function calculateHintPartnerScore(
   if (` ${core} `.includes(` ${hint} `)) return 98;
   if (core.length >= 4 && ` ${hint} `.includes(` ${core} `)) return 96;
 
+  // 1B. Compare after stripping trailing geo/country suffixes (e.g. "YUSEN LOGISTICS" vs "YUSEN LOGISTICS VIET NAM TAI TPHCM")
+  const coreNoGeo = stripCompanyGeoSuffix(core);
+  const hintNoGeo = stripCompanyGeoSuffix(hint);
+  if (coreNoGeo && hintNoGeo) {
+    if (coreNoGeo === hintNoGeo) return 97;
+    if (hintNoGeo.length >= 4 && ` ${coreNoGeo} `.includes(` ${hintNoGeo} `)) return 96;
+    if (coreNoGeo.length >= 4 && ` ${hintNoGeo} `.includes(` ${coreNoGeo} `)) return 95;
+  }
+
   // 2. Compact (no-space) inclusion for >= 4 chars (e.g. "QINGCAO" vs "QING CAO")
   const compactHint = hint.replace(/\s+/g, '');
   const compactCore = core.replace(/\s+/g, '');
@@ -279,7 +346,23 @@ export function calculateHintPartnerScore(
     return 93;
   }
 
-  // Short hints (< 4 chars like "5T") must match strictly by whole token above to avoid false positives
+  // 2B. Acronym match for 3-6 uppercase letter abbreviations (e.g. "ABG" <-> "AN BINH GROUP")
+  if (
+    compactHint.length >= 3 &&
+    compactHint.length <= 6 &&
+    /^[A-Z]+$/.test(compactHint)
+  ) {
+    const coreAcronym = buildCompanyAcronym(core);
+    const coreNoGeoAcronym = coreNoGeo ? buildCompanyAcronym(coreNoGeo) : '';
+    if (
+      (coreAcronym && coreAcronym === compactHint) ||
+      (coreNoGeoAcronym && coreNoGeoAcronym === compactHint)
+    ) {
+      return 86;
+    }
+  }
+
+  // Short hints (< 4 chars like "5T") must match strictly by whole token or exact acronym above
   if (compactHint.length < 4) return 0;
 
   // 3. Token Jaccard & Dice similarity

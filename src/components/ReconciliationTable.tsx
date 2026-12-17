@@ -60,6 +60,8 @@ interface ReconciliationTableProps {
   onConfirmBatchMatch: (rowId: string) => void;
   onSelectAmbiguousInvoice: (rowId: string, invoice: InvoiceRecord) => void;
   onDismissAmbiguousInvoice: (rowId: string) => void;
+  onConfirmVarianceMatch: (rowId: string) => void;
+  onDismissVarianceMatch: (rowId: string) => void;
   onAssignPartnerToRow: (params: {
     rowId: string;
     partner: Partner;
@@ -113,6 +115,8 @@ export function ReconciliationTable({
   onConfirmBatchMatch,
   onSelectAmbiguousInvoice,
   onDismissAmbiguousInvoice,
+  onConfirmVarianceMatch,
+  onDismissVarianceMatch,
   onAssignPartnerToRow,
   onCreateNewPartnerForRow,
   onApplyPartnerToSimilarRows,
@@ -176,6 +180,7 @@ export function ReconciliationTable({
       (r) =>
         r.needsPartnerReview ||
         r.matchTier === 'TIER2_AMBIGUOUS_AMOUNT' ||
+        r.matchTier === 'TIER2_VARIANCE_SUGGESTED' ||
         r.matchTier === 'TIER3_BATCH_SUGGESTED' ||
         missingSet.has(r.id) ||
         Boolean(r.taxRiskWarning)
@@ -203,6 +208,7 @@ export function ReconciliationTable({
       if (
         r.needsPartnerReview ||
         r.matchTier === 'TIER2_AMBIGUOUS_AMOUNT' ||
+        r.matchTier === 'TIER2_VARIANCE_SUGGESTED' ||
         r.matchTier === 'TIER3_BATCH_SUGGESTED'
       ) {
         needsReview++;
@@ -252,6 +258,7 @@ export function ReconciliationTable({
         if (
           !r.needsPartnerReview &&
           r.matchTier !== 'TIER2_AMBIGUOUS_AMOUNT' &&
+          r.matchTier !== 'TIER2_VARIANCE_SUGGESTED' &&
           r.matchTier !== 'TIER3_BATCH_SUGGESTED'
         ) {
           return false;
@@ -1006,23 +1013,32 @@ export function ReconciliationTable({
                             <Filter className="w-3.5 h-3.5" />
                           </button>
                         </div>
-                        {(row.counterpartyName || row.counterpartyAccount || row.counterpartyHint) && (
-                          <div className="text-[11px] text-slate-500 px-1.5 mt-0.5 truncate max-w-md">
+                        {(row.counterpartyName ||
+                          row.counterpartyAccount ||
+                          row.counterpartyHint ||
+                          row.extractedMst ||
+                          (row.extractedInvoiceNumbers && row.extractedInvoiceNumbers.length > 0)) && (
+                          <div className="text-[11px] text-slate-500 px-1.5 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 max-w-md">
                             {row.counterpartyName || row.counterpartyAccount ? (
-                              <>
+                              <span className="truncate">
                                 Đối ứng: {row.counterpartyName || '—'}
                                 {row.counterpartyAccount ? ` · STK ${row.counterpartyAccount}` : ''}
-                              </>
-                            ) : (
-                              <>
+                              </span>
+                            ) : row.counterpartyHint ? (
+                              <span className="truncate">
                                 Gợi ý đối tác:{' '}
                                 <span className="font-mono font-medium text-slate-700">
                                   {row.counterpartyHint}
                                 </span>
-                              </>
+                              </span>
+                            ) : null}
+                            {row.extractedMst && (
+                              <span className="font-mono text-indigo-700">
+                                · MST tách: {row.extractedMst}
+                              </span>
                             )}
                             {row.extractedInvoiceNumbers && row.extractedInvoiceNumbers.length > 0 && (
-                              <span className="ml-1.5 font-mono text-slate-600">
+                              <span className="font-mono text-slate-600">
                                 · HĐ tách: {row.extractedInvoiceNumbers.join(', ')}
                               </span>
                             )}
@@ -1108,10 +1124,112 @@ export function ReconciliationTable({
                             </div>
                           )}
 
+                        {row.matchTier === 'TIER2_VARIANCE_SUGGESTED' &&
+                          row.suggestedVarianceInvoices &&
+                          row.suggestedVarianceInvoices.length > 0 && (() => {
+                            const sumInv = row.suggestedVarianceInvoices.reduce(
+                              (s, inv) => s + inv.tongTien,
+                              0
+                            );
+                            const stmtAmt = row.credit > 0 ? row.credit : row.debit;
+                            const diff = row.varianceAmount ?? Math.round(stmtAmt - sumInv);
+                            const invNos = row.suggestedVarianceInvoices
+                              .map((i) => i.soHoaDon)
+                              .join(', ');
+                            const isPartial = row.varianceKind === 'PARTIAL_PAYMENT';
+                            const isIncomplete = row.varianceKind === 'INCOMPLETE_INVOICE_LIST';
+                            const pct =
+                              sumInv > 0
+                                ? Math.max(1, Math.min(99, Math.round((stmtAmt / sumInv) * 100)))
+                                : 0;
+
+                            return (
+                              <div
+                                className={`space-y-1.5 p-2 rounded-md border ${
+                                  isPartial
+                                    ? 'bg-sky-50/70 border-sky-200'
+                                    : 'bg-indigo-50/70 border-indigo-200'
+                                }`}
+                              >
+                                <div
+                                  className={`text-[11px] font-semibold leading-snug ${
+                                    isPartial ? 'text-sky-900' : 'text-indigo-900'
+                                  }`}
+                                >
+                                  {isPartial
+                                    ? `Gợi ý trả 1 phần (${pct}%) · HĐ ${invNos}`
+                                    : isIncomplete
+                                    ? `Gợi ý khớp ${row.suggestedVarianceInvoices.length}/${
+                                        row.extractedInvoiceNumbers?.length ??
+                                        row.suggestedVarianceInvoices.length
+                                      } HĐ (${invNos})`
+                                    : `Gợi ý lệch phí/làm tròn · HĐ ${invNos}`}
+                                </div>
+
+                                <div className="text-[11px] text-slate-700 font-mono tabular-nums leading-snug">
+                                  {isPartial ? (
+                                    <>
+                                      Sao kê {formatCurrencyVN(stmtAmt)} / HĐ {formatCurrencyVN(sumInv)} đ
+                                      <span className="text-sky-800 font-semibold">
+                                        {' '}
+                                        (Còn lại {formatCurrencyVN(Math.max(0, sumInv - stmtAmt))} đ)
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      HĐ {formatCurrencyVN(sumInv)} đ · Sao kê {formatCurrencyVN(stmtAmt)} đ ·{' '}
+                                      <span className="text-indigo-800 font-semibold">
+                                        Lệch {diff > 0 ? '+' : ''}
+                                        {formatCurrencyVN(diff)} đ
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+
+                                {row.missingInvoiceNumbers && row.missingInvoiceNumbers.length > 0 && (
+                                  <div className="text-[11px] text-amber-800 font-medium">
+                                    Thiếu HĐ chưa có trong bảng kê: {row.missingInvoiceNumbers.join(', ')}
+                                  </div>
+                                )}
+
+                                <div className="flex items-center gap-1.5 pt-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => onConfirmVarianceMatch(row.id)}
+                                    className={`inline-flex items-center gap-1 h-6 px-2 text-[11px] font-semibold text-white rounded transition-colors ${
+                                      isPartial
+                                        ? 'bg-sky-700 hover:bg-sky-800'
+                                        : 'bg-indigo-700 hover:bg-indigo-800'
+                                    }`}
+                                  >
+                                    <Check className="w-3 h-3" />
+                                    Xác nhận khớp
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onDismissVarianceMatch(row.id)}
+                                    className="inline-flex items-center gap-1 h-6 px-2 text-[11px] font-medium text-slate-600 bg-white hover:bg-slate-100 border border-slate-200 rounded transition-colors"
+                                  >
+                                    <X className="w-3 h-3" />
+                                    Bỏ qua
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })()}
+
                         {row.matchTier === 'TIER3_BATCH_SUGGESTED' && row.suggestedBatchInvoices && (
                           <div className="space-y-1">
-                            <div className="text-blue-800 font-semibold">
-                              Gợi ý gộp {row.suggestedBatchInvoices.length} HĐ:
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-blue-800 font-semibold">
+                                Gợi ý gộp {row.suggestedBatchInvoices.length} HĐ:
+                              </span>
+                              {Boolean(row.suggestedBatchVariance) && (
+                                <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold text-indigo-800 bg-indigo-50 border border-indigo-200 rounded">
+                                  Lệch {(row.suggestedBatchVariance || 0) > 0 ? '+' : ''}
+                                  {formatCurrencyVN(row.suggestedBatchVariance || 0)} đ
+                                </span>
+                              )}
                             </div>
                             <div className="text-[11px] text-slate-600 font-mono">
                               {row.suggestedBatchInvoices
@@ -1136,6 +1254,11 @@ export function ReconciliationTable({
                         {row.matchTier === 'UNMATCHED' && (
                           <div className="space-y-0.5">
                             <div className="text-slate-400">Chưa khớp hóa đơn</div>
+                            {row.unmatchedReason && (
+                              <div className="text-[11px] text-slate-500 leading-snug">
+                                {row.unmatchedReason}
+                              </div>
+                            )}
                             {row.installmentLabel && (
                               <div className="text-[11px] font-medium text-sky-700">
                                 {row.installmentLabel}

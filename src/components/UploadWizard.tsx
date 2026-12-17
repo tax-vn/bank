@@ -21,6 +21,7 @@ import {
   switchRawSheet,
   type RawSheetData,
 } from '../utils/excelParsers';
+import { buildAutoPartnerKeywordRules } from '../utils/partnerKeywordGenerator';
 import { downloadSampleExcelTemplate } from '../services/storage/sampleDataService';
 import type { DriveSpreadsheetTarget } from './GoogleDriveModal';
 
@@ -82,13 +83,14 @@ export function UploadWizard({
   const {
     storageMode,
     workspaceName,
-    repos: { bankAccountRepo, partnerRepo },
+    repos: { bankAccountRepo, partnerRepo, ruleRepo },
   } = useStorage();
   const [showQuickBankForm, setShowQuickBankForm] = useState(false);
   const [quickStk, setQuickStk] = useState('');
   const [quickBankName, setQuickBankName] = useState('');
   const [showKeywordEditor, setShowKeywordEditor] = useState(false);
   const [partnerImportMode, setPartnerImportMode] = useState<'UPSERT' | 'REPLACE'>('UPSERT');
+  const [autoGenPartnerKeywords, setAutoGenPartnerKeywords] = useState(true);
   const [dragActiveSlot, setDragActiveSlot] = useState<UploadKind | null>(null);
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -148,11 +150,31 @@ export function UploadWizard({
           partnerImportMode === 'REPLACE'
             ? await partnerRepo.replaceAll(company.id, parsed)
             : await partnerRepo.bulkUpsert(company.id, parsed);
+
+        let kwMsg = '';
+        if (autoGenPartnerKeywords) {
+          const [allPts, existingRules] = await Promise.all([
+            partnerRepo.listByCompany(company.id),
+            ruleRepo.listByCompany(company.id),
+          ]);
+          const generated = buildAutoPartnerKeywordRules({
+            allPartners: allPts,
+            targetPartnerCodes:
+              partnerImportMode === 'REPLACE' ? undefined : parsed.map((p) => p.maDoiTuong),
+            existingRules,
+            company,
+          });
+          if (generated.newRules.length > 0) {
+            const savedKw = await ruleRepo.bulkUpsertRules(company.id, generated.newRules);
+            kwMsg = ` Tự động tạo ${savedKw} từ khóa đối chiếu cho ${generated.partnersCoveredCount} đối tượng.`;
+          }
+        }
+
         await onPartnersUpdated();
         setStatusMsg(
           `Đã đồng bộ ${count} đối tượng (${partnerImportMode === 'REPLACE' ? 'Thay thế' : 'Bổ sung'}) vào ${
             storageMode === 'CLOUD' ? workspaceName : 'IndexedDB cục bộ'
-          }.`
+          }.${kwMsg}`
         );
       }
     } catch (err) {
@@ -754,6 +776,18 @@ export function UploadWizard({
             </button>
           </div>
         </div>
+
+        <label className="inline-flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={autoGenPartnerKeywords}
+            onChange={(e) => setAutoGenPartnerKeywords(e.target.checked)}
+            className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+          />
+          <span>
+            Tự động tạo bộ từ khóa nhận diện cho từng KH / NCC khi nạp danh mục (lọc trùng toàn danh mục, không ghi đè quy tắc cũ)
+          </span>
+        </label>
 
         {showKeywordEditor && (
           <div className="pt-3 border-t border-slate-100 grid grid-cols-1 md:grid-cols-2 gap-3">

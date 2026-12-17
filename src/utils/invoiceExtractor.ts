@@ -1,4 +1,4 @@
-import { normalizeCompanyName, removeDiacritics } from './normalizeVN';
+import { collapseSpacedInitials, normalizeCompanyName, removeDiacritics } from './normalizeVN';
 
 export interface ExtractedStatementInfo {
   /** Diễn giải đã cắt bỏ đuôi mã giao dịch ngân hàng (-ddmmyy-hh:mm:ss ..., GD ...) */
@@ -7,6 +7,8 @@ export interface ExtractedStatementInfo {
   cleanedDescription: string;
   /** Cụm tên đối tác trích xuất được (đã chuẩn hóa hoa không dấu, giữ tên ngắn như "5T") */
   counterpartyHint: string;
+  /** MST 10 hoặc 13 chữ số tách trực tiếp từ diễn giải (đã loại trừ MST công ty mình) */
+  extractedMst: string;
   /** Danh sách số hóa đơn đã chuẩn hóa (bỏ số 0 ở đầu, rỗng nếu là hợp đồng) */
   invoiceNumbers: string[];
   /** Cờ phát hiện bẫy Hợp đồng (HD VAY, HD TD, HD THUE, HD LD, HD KT...) */
@@ -59,11 +61,22 @@ const GENERIC_INVALID_RULE_PATTERNS = new Set([
   'CHI NHANH',
   'HO KINH DOANH',
   'DOANH NGHIEP',
+  'THUONG MAI',
+  'DICH VU',
+  'SAN XUAT',
+  'XAY DUNG',
+  'XUAT NHAP KHAU',
+  'VAN TAI',
+  'CO SO',
+  'CUA HANG',
+  'TRUNG TAM',
   'CHUYEN TIEN',
   'CHUYEN KHOAN',
   'THANH TOAN',
+  'PAYMENT',
   'TT HD',
   'HOA DON',
+  'INVOICE',
   'NOP TIEN',
   'RUT TIEN',
   'TRA TIEN',
@@ -71,6 +84,11 @@ const GENERIC_INVALID_RULE_PATTERNS = new Set([
   'TAM UNG',
   'NOI DUNG',
   'NGAN HANG',
+  'PHI',
+  'LAI',
+  'THUE',
+  'LUONG',
+  'BHXH',
   'ACB',
   'VCB',
   'BIDV',
@@ -362,7 +380,7 @@ const INSTALLMENT_PATTERNS: { re: RegExp; label: string }[] = [
 ];
 
 const NON_COUNTERPARTY_TAIL_RE = new RegExp(
-  `\\b(?:TT|THANH\\s+TOAN|CHUYEN\\s+KHOAN|CHUYEN\\s+TIEN|CHUYEN|CK|TRA\\s+TIEN|TRA|COC|DAT\\s+COC|TAM\\s+UNG|PHAN\\s+CON\\s+LAI|CAC\\s+HD|CAC\\s+HOA\\s+DON|HOA\\s+DON|HD|INVOICE|SO\\s+HD|NOI\\s+DUNG|NGAY|THANG|NAM\\s+\\d{4}|MST|MA\\s+SO\\s+THUE|STK|TK|SO\\s+TK|GD|MA\\s+GD|SO\\s+GD|TRACE|IBFT|NAPAS|REF|FT\\d+|TAI\\s+${BANK_NAMES_PATTERN})\\b.*$`,
+  `\\b(?:TT|THANH\\s+TOAN|PAYMENT(?:\\s+(?:FOR|FROM|OF|TO))?|PAY\\s+FOR|SETTLEMENT|CHUYEN\\s+KHOAN|CHUYEN\\s+TIEN|CHUYEN|CK|TRA\\s+TIEN|TRA|COC|DAT\\s+COC|TAM\\s+UNG|PHAN\\s+CON\\s+LAI|CAC\\s+HD|CAC\\s+HOA\\s+DON|HOA\\s+DON|HD|INVOICE|INV(?:\\s+NO)?|BILL(?:\\s+NO)?|SO\\s+HD|NOI\\s+DUNG|NGAY|THANG|NAM\\s+\\d{4}|MST|MA\\s+SO\\s+THUE|TAX\\s+(?:ID|CODE|NO)|STK|TK|SO\\s+TK|GD|MA\\s+GD|SO\\s+GD|TRACE|IBFT|NAPAS|REF|FT\\d+|TAI\\s+(?:TP\\s*HCM|TPHCM|HO\\s+CHI\\s+MINH|HA\\s+NOI|DA\\s+NANG|${BANK_NAMES_PATTERN}))\\b.*$`,
   'i'
 );
 
@@ -396,6 +414,21 @@ const LEADING_NOISE_WORDS = new Set([
   'NGHIEP',
   'TU',
   'NHAN',
+  'HO',
+  'KINH',
+  'HKD',
+  'CHI',
+  'NHANH',
+  'CN',
+  'LTD',
+  'LIMITED',
+  'JSC',
+  'CORP',
+  'CORPORATION',
+  'LLC',
+  'PTE',
+  'INC',
+  'COMPANY',
 ]);
 
 function cleanCounterpartyPhrase(raw: string): string {
@@ -407,6 +440,8 @@ function cleanCounterpartyPhrase(raw: string): string {
     .trim();
 
   if (!text) return '';
+
+  text = collapseSpacedInitials(text);
 
   // Xóa các token mã giao dịch ngân hàng nếu còn sót lại
   const filteredTokens = text.split(' ').filter((t) => !isBankTraceToken(t));
@@ -420,7 +455,7 @@ function cleanCounterpartyPhrase(raw: string): string {
   const coreTokens = filteredTokens.slice(start);
   if (coreTokens.length === 0) return '';
 
-  // Xóa cụm pháp lý thừa ở cuối nếu còn (VD "VINH PHU TNHH" -> "VINH PHU")
+  // Xóa cụm pháp lý thừa ở cuối nếu còn (VD "VINH PHU TNHH" -> "VINH PHU", "YUSEN CO LTD" -> "YUSEN")
   let end = coreTokens.length;
   while (end > 1 && LEADING_NOISE_WORDS.has(coreTokens[end - 1])) {
     end--;
@@ -436,12 +471,42 @@ function cleanCounterpartyPhrase(raw: string): string {
 }
 
 /**
- * Tiền xử lý đầy đủ 3 bước + tách số hóa đơn (1 hoặc nhiều) + phát hiện bẫy hợp đồng & đặt cọc
+ * Tách MST 10 hoặc 13 chữ số xuất hiện trực tiếp trong diễn giải (sau MST / MA SO THUE / TAX),
+ * tự động loại trừ MST của chính công ty đang hạch toán.
+ */
+export function extractDirectMst(upperText: string, companyMst?: string): string {
+  if (!upperText) return '';
+  const ownDigits = (companyMst || '').replace(/[^0-9]/g, '');
+  const ownRoot10 = ownDigits.length >= 10 ? ownDigits.slice(0, 10) : '';
+
+  const mstRe =
+    /\b(?:MST|MA\s*SO\s*THUE|TAX\s*(?:ID|CODE|NO)?)\b\s*[:.#\-]?\s*(\d{10}(?:\s*-\s*\d{3}|\d{3})?)(?!\d)/gi;
+
+  let m: RegExpExecArray | null;
+  while ((m = mstRe.exec(upperText)) !== null) {
+    const rawMst = (m[1] || '').replace(/\s+/g, '');
+    const digitsOnly = rawMst.replace(/[^0-9]/g, '');
+    if (digitsOnly.length !== 10 && digitsOnly.length !== 13) continue;
+    if (ownRoot10 && digitsOnly.slice(0, 10) === ownRoot10) continue;
+    return digitsOnly.length === 13
+      ? `${digitsOnly.slice(0, 10)}-${digitsOnly.slice(10)}`
+      : digitsOnly;
+  }
+  return '';
+}
+
+const LEADING_NON_PARTNER_PREFIX_RE =
+  /^(?:PHI|LAI|THUE|LUONG|BHXH|NOP\s+TIEN|RUT\s+TIEN|CHUYEN\s+TIEN|CHUYEN\s+KHOAN|CK\s+NOI\s+BO|CHUYEN\s+NOI\s+BO|TT|THANH\s+TOAN|TRA\s+NO|THU\s+NO|TAM\s+UNG|DAT\s+COC|CHI\s+TIEN|THU\s+TIEN)\b/i;
+
+/**
+ * Tiền xử lý đầy đủ 3 bước + tách MST trực tiếp + tách số hóa đơn (đơn, danh sách, dải a-b, kèm năm)
+ * + phát hiện bẫy hợp đồng & đặt cọc
  */
 export function extractStatementMetadata(
   rawDescription: string,
   companyShortName?: string,
-  companyFullName?: string
+  companyFullName?: string,
+  companyMst?: string
 ): ExtractedStatementInfo {
   // Bước 1: Cắt bỏ đuôi ngày giờ & mã trace ngân hàng
   const cleanedWithoutTail = stripBankTraceTail(rawDescription);
@@ -449,6 +514,9 @@ export function extractStatementMetadata(
     .toUpperCase()
     .replace(/\s+/g, ' ')
     .trim();
+
+  // Tách MST trực tiếp trong diễn giải (loại trừ MST công ty mình)
+  const extractedMst = extractDirectMst(upperPreserved, companyMst);
 
   // Bước 2: Loại bỏ tên công ty đang hạch toán ở đầu câu
   const cleanedDescription = stripOwnCompanyPrefix(
@@ -471,35 +539,79 @@ export function extractStatementMetadata(
   // Kiểm tra bẫy Hợp đồng (HD VAY, HD VAY XE, HD TD, HD THUE, HD LD, HD KT, HD MB, HD NGUYEN TAC)
   const isContractNotInvoice = CONTRACT_TRAP_RE.test(cleanedDescription);
 
-  // Tách 1 hoặc nhiều số hóa đơn sau HD / HOA DON / CAC HD
+  // Tách 1 hoặc nhiều số hóa đơn (hỗ trợ danh sách, dải 10-12, số kèm năm 125/2026, BILL, SO HD, INV NO)
   const invoiceNumbers: string[] = [];
   const seenInvoices = new Set<string>();
   let lastInvoiceMatchEnd = -1;
 
+  const pushInvoiceNo = (rawNum: string) => {
+    const norm = normalizeInvoiceNo(rawNum);
+    if (norm && !seenInvoices.has(norm)) {
+      seenInvoices.add(norm);
+      invoiceNumbers.push(norm);
+    }
+  };
+
   if (!isContractNotInvoice) {
     const invBlockRe =
-      /\b(?:CAC\s+)?(?:HOA\s*DON|H\.?D|INVOICE|INV)\b(?:\s+SO)?\s*[:.\-#]?\s*(\d{1,10}(?![A-Z])(?:\s*(?:,|&|\+|;|\bVA\b|\bAND\b)\s*\d{1,10}(?![A-Z]))*)/gi;
+      /\b(?:CAC\s+)?(?:(?:SO\s+)?(?:HOA\s*DON|H\.?D)|INVOICE(?:\s+NO)?|INV(?:\s+NO)?|BILL(?:\s+NO)?)\b(?:\s+SO)?\s*[:.\-#]?\s*(\d{1,10}(?![A-Z])(?:\s*\/\s*20\d{2})?(?:\s*(?:[-–]\s*\d{1,7}(?![A-Z])|(?:,|&|\+|;|\bVA\b|\bAND\b)\s*\d{1,10}(?![A-Z])(?:\s*\/\s*20\d{2})?))*)/gi;
 
     let match: RegExpExecArray | null;
     while ((match = invBlockRe.exec(cleanedDescription)) !== null) {
       const captured = match[1] || '';
       const afterIndex = match.index + match[0].length;
-      const trailingChar = cleanedDescription.slice(afterIndex, afterIndex + 6);
+      const trailingChar = cleanedDescription.slice(afterIndex, afterIndex + 8);
 
       // Tránh nhận nhầm ngày dạng 20/01/2026 ngay sau HD nếu chỉ có 1 cụm số trước dấu /
       if (/^\s*\/\s*\d{1,2}\s*\/\s*\d{2,4}/.test(trailingChar)) {
         continue;
       }
 
-      const rawNums = captured.match(/\d{1,10}/g) || [];
-      for (const n of rawNums) {
-        const norm = normalizeInvoiceNo(n);
-        if (norm && !seenInvoices.has(norm)) {
-          seenInvoices.add(norm);
-          invoiceNumbers.push(norm);
+      // Tách từng mục theo dấu phân cách danh sách (, & + ; VA AND)
+      const segments = captured.split(/\s*(?:,|&|\+|;|\bVA\b|\bAND\b)\s*/i).filter(Boolean);
+      let addedAny = false;
+
+      for (const seg of segments) {
+        const cleanSeg = seg.trim();
+        // Trường hợp dải số liên tiếp: "10-12" hoặc "0010-0012" (chỉ bung nếu 0 < b - a <= 15)
+        const rangeMatch = cleanSeg.match(/^(\d{1,7})\s*[-–]\s*(\d{1,7})$/);
+        if (rangeMatch) {
+          const startNum = parseInt(rangeMatch[1], 10);
+          const endNum = parseInt(rangeMatch[2], 10);
+          if (
+            Number.isFinite(startNum) &&
+            Number.isFinite(endNum) &&
+            endNum > startNum &&
+            endNum - startNum <= 15
+          ) {
+            for (let n = startNum; n <= endNum; n++) {
+              pushInvoiceNo(String(n));
+              addedAny = true;
+            }
+            continue;
+          }
+          // Không phải dải liên tiếp hợp lệ -> lấy số đầu
+          pushInvoiceNo(rangeMatch[1]);
+          addedAny = true;
+          continue;
+        }
+
+        // Trường hợp số hóa đơn kèm năm: "125/2026" -> lấy "125"
+        const slashYearMatch = cleanSeg.match(/^(\d{1,10})\s*\/\s*20\d{2}$/);
+        if (slashYearMatch) {
+          pushInvoiceNo(slashYearMatch[1]);
+          addedAny = true;
+          continue;
+        }
+
+        const rawNums = cleanSeg.match(/\d{1,10}/g) || [];
+        for (const n of rawNums) {
+          pushInvoiceNo(n);
+          addedAny = true;
         }
       }
-      if (rawNums.length > 0) {
+
+      if (addedAny) {
         lastInvoiceMatchEnd = afterIndex;
       }
     }
@@ -508,8 +620,9 @@ export function extractStatementMetadata(
   // Bước 3: Trích xuất cụm tên đối tác (counterpartyHint) — LUÔN LOẠI TRỪ tên chính công ty mình
   let counterpartyHint = '';
 
-  // Ưu tiên 3A: Tìm cụm đứng sau từ khóa đối tác (CTY, CONG TY, C.TY, DNTN)
-  const partnerMarkerRe = /\b(?:CONG\s+TY|C\.\s*TY|CTY|DNTN)\b/gi;
+  // Ưu tiên 3A: Tìm cụm đứng sau tiền tố pháp lý / đơn vị (CTY, CONG TY, HKD, HO KINH DOANH, CHI NHANH, CO SO, CUA HANG...)
+  const partnerMarkerRe =
+    /\b(?:CHI\s+NHANH\s+(?:CONG\s+TY|CTY|C\.\s*TY)|CONG\s+TY|C\.\s*TY|CTY|DNTN|HO\s+KINH\s+DOANH|HKD|CHI\s+NHANH|CO\s+SO|CUA\s+HANG|TRUNG\s+TAM|PHONG\s+KHAM)\b/gi;
   const markerCandidates: { start: number; phrase: string }[] = [];
   let m: RegExpExecArray | null;
   while ((m = partnerMarkerRe.exec(cleanedDescription)) !== null) {
@@ -527,14 +640,14 @@ export function extractStatementMetadata(
   } else if (markerCandidates.length > 1) {
     const lastCand = markerCandidates[markerCandidates.length - 1];
     const beforeLast = cleanedDescription.slice(0, lastCand.start);
-    if (/\b(?:TT|THANH\s+TOAN|COC|DAT\s+COC|TRA|CHUYEN|CK|HD|HOA\s+DON)\b/.test(beforeLast)) {
+    if (/\b(?:TT|THANH\s+TOAN|PAYMENT|COC|DAT\s+COC|TRA|CHUYEN|CK|HD|HOA\s+DON|INV|INVOICE)\b/.test(beforeLast)) {
       counterpartyHint = lastCand.phrase;
     } else {
       counterpartyHint = markerCandidates[0].phrase;
     }
   }
 
-  // Ưu tiên 3B: Nếu không có chữ CTY/CONG TY/C.TY/DNTN hợp lệ, lấy cụm đứng ngay sau cụm số hóa đơn
+  // Ưu tiên 3B: Nếu không có tiền tố đối tác hợp lệ, lấy cụm đứng ngay sau cụm số hóa đơn
   if (!counterpartyHint && lastInvoiceMatchEnd >= 0) {
     const afterInvoice = cleanedDescription
       .slice(lastInvoiceMatchEnd)
@@ -550,10 +663,26 @@ export function extractStatementMetadata(
     }
   }
 
+  // Ưu tiên 3C: Lấy cụm tên đối tác đứng đầu diễn giải trước dấu ngăn cách hoặc động từ thanh toán
+  // (VD: "SON VIET TT HD 25", "YUSEN LOGISTICS VIET NAM - PAYMENT FOR REPAIRING")
+  if (!counterpartyHint && cleanedDescription && !LEADING_NON_PARTNER_PREFIX_RE.test(cleanedDescription)) {
+    const beforeDelim = cleanedDescription.split(/\s*[-–:;]\s*/)[0] || cleanedDescription;
+    const leadingPhrase = cleanCounterpartyPhrase(beforeDelim);
+    if (
+      leadingPhrase &&
+      leadingPhrase.replace(/\s+/g, '').length >= 3 &&
+      !isOwnCompanyPhrase(leadingPhrase, companyShortName, companyFullName) &&
+      validateKeywordRulePattern(leadingPhrase, companyShortName, companyFullName).valid
+    ) {
+      counterpartyHint = leadingPhrase;
+    }
+  }
+
   return {
     cleanedWithoutTail,
     cleanedDescription,
     counterpartyHint,
+    extractedMst,
     invoiceNumbers,
     isContractNotInvoice,
     isInstallmentHint,
