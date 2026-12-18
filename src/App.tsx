@@ -82,6 +82,8 @@ import {
 import { AllowedUsersModal } from './components/AllowedUsersModal';
 import { FirebaseDataModal } from './components/FirebaseDataModal';
 import { OnlineStatusDialogs } from './components/OnlineStatusDialogs';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { clearFirebaseStatsSessionCache } from './services/storage/cloud';
 import {
   applyAppearanceToDocument,
@@ -1053,6 +1055,8 @@ export default function App() {
             </button>
           )}
 
+          <PWAInstallButton />
+
           <button
             type="button"
             onClick={() => setAppearanceOpen(true)}
@@ -1361,6 +1365,9 @@ export default function App() {
 
       {/* Unauthorized Gmail & Firebase .env Config Guide Dialogs */}
       <OnlineStatusDialogs />
+
+      {/* PWA Offline Indicator & Update Toast */}
+      <OfflineIndicator />
     </div>
   );
 }
